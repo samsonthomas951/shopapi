@@ -1,0 +1,15 @@
+# binaries
+/bin/
+/dist/
+*.exe
+
+# env
+.env
+.env.local
+
+# test artifacts
+*.out
+coverage.txt
+
+# editor
+*.swp
