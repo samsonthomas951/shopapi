@@ -27,6 +27,11 @@ func main() {
 		slog.Error("DATABASE_URL is required")
 		os.Exit(1)
 	}
+	invTarget := os.Getenv("INVENTORY_GRPC")
+	if invTarget == "" {
+		slog.Error("INVENTORY_GRPC is required (e.g. localhost:9002 or inventory:9002)")
+		os.Exit(1)
+	}
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "9001"
@@ -44,6 +49,14 @@ func main() {
 	defer pool.Close()
 	slog.Info("connected to db")
 
+	invClient, err := orders.NewGRPCInventoryClient(invTarget)
+	if err != nil {
+		slog.Error("inventory client", "err", err)
+		os.Exit(1)
+	}
+	defer invClient.Close()
+	slog.Info("inventory client ready", "target", invTarget)
+
 	addr := ":" + port
 	lis, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -52,7 +65,7 @@ func main() {
 	}
 
 	store := orders.NewStore(pool)
-	srv := orders.NewServer(store, orders.NewStubInventory())
+	srv := orders.NewServer(store, invClient)
 	grpcSrv := grpc.NewServer()
 	pb.RegisterOrdersServer(grpcSrv, srv)
 	reflection.Register(grpcSrv)
