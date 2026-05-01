@@ -3,6 +3,7 @@ module github.com/samsonthomas951/shopapi
 go 1.26.2
 
 require (
+	github.com/go-chi/chi/v5 v5.2.5
 	github.com/jackc/pgx/v5 v5.9.2
 	google.golang.org/grpc v1.80.0
 	google.golang.org/protobuf v1.36.11
