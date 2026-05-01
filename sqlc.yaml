@@ -10,3 +10,14 @@ sql:
         sql_package: "pgx/v5"
         emit_json_tags: true
         emit_empty_slices: true
+
+  - engine: "postgresql"
+    queries: "sql/orders/queries.sql"
+    schema:  "migrations/orders"
+    gen:
+      go:
+        package: "ordersdb"
+        out:     "internal/orders/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_empty_slices: true
