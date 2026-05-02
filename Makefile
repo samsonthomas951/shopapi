@@ -1,4 +1,4 @@
-.PHONY: proto sqlc tidy build clean
+.PHONY: proto sqlc tidy build up down smoke logs ps clean
 
 proto:
 	@mkdir -p internal/pb
@@ -7,8 +7,30 @@ proto:
 		--go-grpc_out=. --go-grpc_opt=module=github.com/samsonthomas951/shopapi \
 		proto/inventory.proto proto/orders.proto
 
+sqlc:
+	sqlc generate
+
 tidy:
 	go mod tidy
 
 build:
 	go build ./...
+
+up:
+	docker compose up -d --build
+
+down:
+	docker compose down
+
+smoke:
+	./scripts/smoke.sh
+
+logs:
+	docker compose logs -f
+
+ps:
+	docker compose ps
+
+clean:
+	docker compose down -v
+	rm -rf internal/pb internal/inventory/db internal/orders/db
