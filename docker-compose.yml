@@ -1,4 +1,5 @@
 services:
+  # -------- databases --------
   db_orders:
     image: postgres:16-alpine
     environment:
@@ -30,6 +31,90 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  # -------- migrations (one-shot per service) --------
+  migrate_orders:
+    image: migrate/migrate:v4.17.0
+    volumes:
+      - ./migrations/orders:/migrations
+    depends_on:
+      db_orders:
+        condition: service_healthy
+    entrypoint:
+      - migrate
+      - -path
+      - /migrations
+      - -database
+      - postgres://orders:orders@db_orders:5432/ordersdb?sslmode=disable
+      - up
+
+  migrate_inventory:
+    image: migrate/migrate:v4.17.0
+    volumes:
+      - ./migrations/inventory:/migrations
+    depends_on:
+      db_inventory:
+        condition: service_healthy
+    entrypoint:
+      - migrate
+      - -path
+      - /migrations
+      - -database
+      - postgres://inventory:inventory@db_inventory:5432/inventorydb?sslmode=disable
+      - up
+
+  # -------- application services --------
+  inventory:
+    build:
+      context: .
+      args:
+        SERVICE: inventory
+    image: shopapi-inventory:latest
+    environment:
+      PORT: "9002"
+      DATABASE_URL: "postgres://inventory:inventory@db_inventory:5432/inventorydb?sslmode=disable"
+    ports:
+      - "9002:9002"
+    depends_on:
+      db_inventory:
+        condition: service_healthy
+      migrate_inventory:
+        condition: service_completed_successfully
+
+  orders:
+    build:
+      context: .
+      args:
+        SERVICE: orders
+    image: shopapi-orders:latest
+    environment:
+      PORT: "9001"
+      DATABASE_URL: "postgres://orders:orders@db_orders:5432/ordersdb?sslmode=disable"
+      INVENTORY_GRPC: "inventory:9002"
+    ports:
+      - "9001:9001"
+    depends_on:
+      db_orders:
+        condition: service_healthy
+      migrate_orders:
+        condition: service_completed_successfully
+      inventory:
+        condition: service_started
+
+  gateway:
+    build:
+      context: .
+      args:
+        SERVICE: gateway
+    image: shopapi-gateway:latest
+    environment:
+      PORT: "8080"
+      ORDERS_GRPC: "orders:9001"
+    ports:
+      - "8080:8080"
+    depends_on:
+      orders:
+        condition: service_started
 
 volumes:
   pgdata_orders:
