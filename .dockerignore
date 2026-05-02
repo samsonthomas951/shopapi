@@ -1,0 +1,13 @@
+.git
+.github
+.idea
+.vscode
+*.md
+docker-compose.yml
+.dockerignore
+.env
+.env.local
+/dist
+/bin
+*_test.go
+scripts/
