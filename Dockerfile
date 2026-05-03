@@ -1,12 +1,14 @@
-FROM golang:1.26-alpine AS builder
-
-# Which service to build. Pass via --build-arg SERVICE=gateway etc.
-ARG SERVICE
-RUN test -n "$SERVICE" || (echo "SERVICE build-arg required" && false)
+FROM golang:1.26-alpine AS deps
 
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+
+FROM deps AS builder
+
+ARG SERVICE
+RUN test -n "$SERVICE" || (echo "SERVICE build-arg required" && false)
+
 COPY . .
 
 RUN CGO_ENABLED=0 GOOS=linux go build \

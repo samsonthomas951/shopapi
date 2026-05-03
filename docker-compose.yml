@@ -1,5 +1,19 @@
 services:
-  # -------- databases --------
+  # -------- infrastructure --------
+  nats:
+    image: nats:2.10-alpine
+    command: ["-js", "-sd", "/data"]
+    ports:
+      - "4222:4222"     # client
+      - "8222:8222"     # monitoring
+    volumes:
+      - natsdata:/data
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8222/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   db_orders:
     image: postgres:16-alpine
     environment:
@@ -32,7 +46,23 @@ services:
       timeout: 5s
       retries: 5
 
-  # -------- migrations (one-shot per service) --------
+  db_payments:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: paymentsdb
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: payments
+    ports:
+      - "5435:5432"
+    volumes:
+      - pgdata_payments:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payments -d paymentsdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # -------- migrations --------
   migrate_orders:
     image: migrate/migrate:v4.17.0
     volumes:
@@ -63,6 +93,21 @@ services:
       - postgres://inventory:inventory@db_inventory:5432/inventorydb?sslmode=disable
       - up
 
+  migrate_payments:
+    image: migrate/migrate:v4.17.0
+    volumes:
+      - ./migrations/payments:/migrations
+    depends_on:
+      db_payments:
+        condition: service_healthy
+    entrypoint:
+      - migrate
+      - -path
+      - /migrations
+      - -database
+      - postgres://payments:payments@db_payments:5432/paymentsdb?sslmode=disable
+      - up
+
   # -------- application services --------
   inventory:
     build:
@@ -73,6 +118,7 @@ services:
     environment:
       PORT: "9002"
       DATABASE_URL: "postgres://inventory:inventory@db_inventory:5432/inventorydb?sslmode=disable"
+      JWT_SECRET: "dev-secret-do-not-use-in-prod"
     ports:
       - "9002:9002"
     depends_on:
@@ -91,6 +137,9 @@ services:
       PORT: "9001"
       DATABASE_URL: "postgres://orders:orders@db_orders:5432/ordersdb?sslmode=disable"
       INVENTORY_GRPC: "inventory:9002"
+      NATS_URL: "nats://nats:4222"
+      JWT_SECRET: "dev-secret-do-not-use-in-prod"
+      SERVICE_NAME: "orders"
     ports:
       - "9001:9001"
     depends_on:
@@ -100,6 +149,27 @@ services:
         condition: service_completed_successfully
       inventory:
         condition: service_started
+      nats:
+        condition: service_healthy
+
+  payments:
+    build:
+      context: .
+      args:
+        SERVICE: payments
+    image: shopapi-payments:latest
+    environment:
+      DATABASE_URL: "postgres://payments:payments@db_payments:5432/paymentsdb?sslmode=disable"
+      NATS_URL: "nats://nats:4222"
+      JWT_SECRET: "dev-secret-do-not-use-in-prod"
+      SERVICE_NAME: "payments"
+    depends_on:
+      db_payments:
+        condition: service_healthy
+      migrate_payments:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
 
   gateway:
     build:
@@ -110,6 +180,8 @@ services:
     environment:
       PORT: "8080"
       ORDERS_GRPC: "orders:9001"
+      JWT_SECRET: "dev-secret-do-not-use-in-prod"
+      SERVICE_NAME: "gateway"
     ports:
       - "8080:8080"
     depends_on:
@@ -117,5 +189,7 @@ services:
         condition: service_started
 
 volumes:
+  natsdata:
   pgdata_orders:
   pgdata_inventory:
+  pgdata_payments:
