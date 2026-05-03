@@ -5,13 +5,19 @@ package shopapi.inventory.v1;
 option go_package = "github.com/samsonthomas951/shopapi/internal/pb/inventoryv1;inventoryv1";
 
 service Inventory {
-  // GetProduct returns one product by id.
   rpc GetProduct(GetProductRequest) returns (Product);
 
-  // Reserve atomically decrements stock for one product.
-  // Returns FAILED_PRECONDITION if insufficient stock,
-  // NOT_FOUND if product does not exist.
+  // Reserve atomically decrements stock. FailedPrecondition if
+  // insufficient stock; NotFound if product does not exist.
   rpc Reserve(ReserveRequest) returns (ReserveResponse);
+
+  // Release atomically increments stock — used to compensate for
+  // a previously successful Reserve when downstream processing fails
+  // (e.g. payment declined). Idempotent in the sense that callers may
+  // safely retry on transient errors; the operation itself is not
+  // automatically idempotent — you must not call it twice for the
+  // same logical reservation.
+  rpc Release(ReleaseRequest) returns (ReleaseResponse);
 }
 
 message Product {
@@ -32,5 +38,14 @@ message ReserveRequest {
 }
 
 message ReserveResponse {
+  int32 remaining_stock = 1;
+}
+
+message ReleaseRequest {
+  int64 product_id = 1;
+  int32 quantity   = 2;
+}
+
+message ReleaseResponse {
   int32 remaining_stock = 1;
 }

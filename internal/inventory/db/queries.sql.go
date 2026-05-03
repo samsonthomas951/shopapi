@@ -60,6 +60,27 @@ func (q *Queries) ListProducts(ctx context.Context) ([]Product, error) {
 	return items, nil
 }
 
+const releaseStock = `-- name: ReleaseStock :one
+UPDATE products
+SET stock = stock + $2,
+    updated_at = NOW()
+WHERE id = $1
+RETURNING stock
+`
+
+type ReleaseStockParams struct {
+	ID    int64 `json:"id"`
+	Stock int32 `json:"stock"`
+}
+
+// Atomically increments stock. Used for saga compensation.
+func (q *Queries) ReleaseStock(ctx context.Context, arg ReleaseStockParams) (int32, error) {
+	row := q.db.QueryRow(ctx, releaseStock, arg.ID, arg.Stock)
+	var stock int32
+	err := row.Scan(&stock)
+	return stock, err
+}
+
 const reserveStock = `-- name: ReserveStock :one
 UPDATE products
 SET stock = stock - $2,
@@ -75,8 +96,7 @@ type ReserveStockParams struct {
 
 // Atomically decrements stock. The CHECK constraint on the table
 // means this UPDATE will fail (returning 0 rows) if the result
-// would be negative — so we can detect insufficient stock by checking
-// for ErrNoRows.
+// would be negative.
 func (q *Queries) ReserveStock(ctx context.Context, arg ReserveStockParams) (int32, error) {
 	row := q.db.QueryRow(ctx, reserveStock, arg.ID, arg.Stock)
 	var stock int32

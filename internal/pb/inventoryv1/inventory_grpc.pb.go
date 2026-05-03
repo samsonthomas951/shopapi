@@ -21,18 +21,24 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	Inventory_GetProduct_FullMethodName = "/shopapi.inventory.v1.Inventory/GetProduct"
 	Inventory_Reserve_FullMethodName    = "/shopapi.inventory.v1.Inventory/Reserve"
+	Inventory_Release_FullMethodName    = "/shopapi.inventory.v1.Inventory/Release"
 )
 
 // InventoryClient is the client API for Inventory service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type InventoryClient interface {
-	// GetProduct returns one product by id.
 	GetProduct(ctx context.Context, in *GetProductRequest, opts ...grpc.CallOption) (*Product, error)
-	// Reserve atomically decrements stock for one product.
-	// Returns FAILED_PRECONDITION if insufficient stock,
-	// NOT_FOUND if product does not exist.
+	// Reserve atomically decrements stock. FailedPrecondition if
+	// insufficient stock; NotFound if product does not exist.
 	Reserve(ctx context.Context, in *ReserveRequest, opts ...grpc.CallOption) (*ReserveResponse, error)
+	// Release atomically increments stock — used to compensate for
+	// a previously successful Reserve when downstream processing fails
+	// (e.g. payment declined). Idempotent in the sense that callers may
+	// safely retry on transient errors; the operation itself is not
+	// automatically idempotent — you must not call it twice for the
+	// same logical reservation.
+	Release(ctx context.Context, in *ReleaseRequest, opts ...grpc.CallOption) (*ReleaseResponse, error)
 }
 
 type inventoryClient struct {
@@ -63,16 +69,31 @@ func (c *inventoryClient) Reserve(ctx context.Context, in *ReserveRequest, opts 
 	return out, nil
 }
 
+func (c *inventoryClient) Release(ctx context.Context, in *ReleaseRequest, opts ...grpc.CallOption) (*ReleaseResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReleaseResponse)
+	err := c.cc.Invoke(ctx, Inventory_Release_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // InventoryServer is the server API for Inventory service.
 // All implementations must embed UnimplementedInventoryServer
 // for forward compatibility.
 type InventoryServer interface {
-	// GetProduct returns one product by id.
 	GetProduct(context.Context, *GetProductRequest) (*Product, error)
-	// Reserve atomically decrements stock for one product.
-	// Returns FAILED_PRECONDITION if insufficient stock,
-	// NOT_FOUND if product does not exist.
+	// Reserve atomically decrements stock. FailedPrecondition if
+	// insufficient stock; NotFound if product does not exist.
 	Reserve(context.Context, *ReserveRequest) (*ReserveResponse, error)
+	// Release atomically increments stock — used to compensate for
+	// a previously successful Reserve when downstream processing fails
+	// (e.g. payment declined). Idempotent in the sense that callers may
+	// safely retry on transient errors; the operation itself is not
+	// automatically idempotent — you must not call it twice for the
+	// same logical reservation.
+	Release(context.Context, *ReleaseRequest) (*ReleaseResponse, error)
 	mustEmbedUnimplementedInventoryServer()
 }
 
@@ -88,6 +109,9 @@ func (UnimplementedInventoryServer) GetProduct(context.Context, *GetProductReque
 }
 func (UnimplementedInventoryServer) Reserve(context.Context, *ReserveRequest) (*ReserveResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Reserve not implemented")
+}
+func (UnimplementedInventoryServer) Release(context.Context, *ReleaseRequest) (*ReleaseResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Release not implemented")
 }
 func (UnimplementedInventoryServer) mustEmbedUnimplementedInventoryServer() {}
 func (UnimplementedInventoryServer) testEmbeddedByValue()                   {}
@@ -146,6 +170,24 @@ func _Inventory_Reserve_Handler(srv interface{}, ctx context.Context, dec func(i
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Inventory_Release_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReleaseRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InventoryServer).Release(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Inventory_Release_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InventoryServer).Release(ctx, req.(*ReleaseRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Inventory_ServiceDesc is the grpc.ServiceDesc for Inventory service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -160,6 +202,10 @@ var Inventory_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Reserve",
 			Handler:    _Inventory_Reserve_Handler,
+		},
+		{
+			MethodName: "Release",
+			Handler:    _Inventory_Release_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

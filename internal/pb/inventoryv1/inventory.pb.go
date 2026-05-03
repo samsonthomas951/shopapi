@@ -237,6 +237,102 @@ func (x *ReserveResponse) GetRemainingStock() int32 {
 	return 0
 }
 
+type ReleaseRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProductId     int64                  `protobuf:"varint,1,opt,name=product_id,json=productId,proto3" json:"product_id,omitempty"`
+	Quantity      int32                  `protobuf:"varint,2,opt,name=quantity,proto3" json:"quantity,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReleaseRequest) Reset() {
+	*x = ReleaseRequest{}
+	mi := &file_proto_inventory_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReleaseRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReleaseRequest) ProtoMessage() {}
+
+func (x *ReleaseRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_inventory_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReleaseRequest.ProtoReflect.Descriptor instead.
+func (*ReleaseRequest) Descriptor() ([]byte, []int) {
+	return file_proto_inventory_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ReleaseRequest) GetProductId() int64 {
+	if x != nil {
+		return x.ProductId
+	}
+	return 0
+}
+
+func (x *ReleaseRequest) GetQuantity() int32 {
+	if x != nil {
+		return x.Quantity
+	}
+	return 0
+}
+
+type ReleaseResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	RemainingStock int32                  `protobuf:"varint,1,opt,name=remaining_stock,json=remainingStock,proto3" json:"remaining_stock,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ReleaseResponse) Reset() {
+	*x = ReleaseResponse{}
+	mi := &file_proto_inventory_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReleaseResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReleaseResponse) ProtoMessage() {}
+
+func (x *ReleaseResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_inventory_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReleaseResponse.ProtoReflect.Descriptor instead.
+func (*ReleaseResponse) Descriptor() ([]byte, []int) {
+	return file_proto_inventory_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ReleaseResponse) GetRemainingStock() int32 {
+	if x != nil {
+		return x.RemainingStock
+	}
+	return 0
+}
+
 var File_proto_inventory_proto protoreflect.FileDescriptor
 
 const file_proto_inventory_proto_rawDesc = "" +
@@ -256,11 +352,18 @@ const file_proto_inventory_proto_rawDesc = "" +
 	"product_id\x18\x01 \x01(\x03R\tproductId\x12\x1a\n" +
 	"\bquantity\x18\x02 \x01(\x05R\bquantity\":\n" +
 	"\x0fReserveResponse\x12'\n" +
-	"\x0fremaining_stock\x18\x01 \x01(\x05R\x0eremainingStock2\xb9\x01\n" +
+	"\x0fremaining_stock\x18\x01 \x01(\x05R\x0eremainingStock\"K\n" +
+	"\x0eReleaseRequest\x12\x1d\n" +
+	"\n" +
+	"product_id\x18\x01 \x01(\x03R\tproductId\x12\x1a\n" +
+	"\bquantity\x18\x02 \x01(\x05R\bquantity\":\n" +
+	"\x0fReleaseResponse\x12'\n" +
+	"\x0fremaining_stock\x18\x01 \x01(\x05R\x0eremainingStock2\x91\x02\n" +
 	"\tInventory\x12T\n" +
 	"\n" +
 	"GetProduct\x12'.shopapi.inventory.v1.GetProductRequest\x1a\x1d.shopapi.inventory.v1.Product\x12V\n" +
-	"\aReserve\x12$.shopapi.inventory.v1.ReserveRequest\x1a%.shopapi.inventory.v1.ReserveResponseBHZFgithub.com/samsonthomas951/shopapi/internal/pb/inventoryv1;inventoryv1b\x06proto3"
+	"\aReserve\x12$.shopapi.inventory.v1.ReserveRequest\x1a%.shopapi.inventory.v1.ReserveResponse\x12V\n" +
+	"\aRelease\x12$.shopapi.inventory.v1.ReleaseRequest\x1a%.shopapi.inventory.v1.ReleaseResponseBHZFgithub.com/samsonthomas951/shopapi/internal/pb/inventoryv1;inventoryv1b\x06proto3"
 
 var (
 	file_proto_inventory_proto_rawDescOnce sync.Once
@@ -274,20 +377,24 @@ func file_proto_inventory_proto_rawDescGZIP() []byte {
 	return file_proto_inventory_proto_rawDescData
 }
 
-var file_proto_inventory_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_proto_inventory_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_proto_inventory_proto_goTypes = []any{
 	(*Product)(nil),           // 0: shopapi.inventory.v1.Product
 	(*GetProductRequest)(nil), // 1: shopapi.inventory.v1.GetProductRequest
 	(*ReserveRequest)(nil),    // 2: shopapi.inventory.v1.ReserveRequest
 	(*ReserveResponse)(nil),   // 3: shopapi.inventory.v1.ReserveResponse
+	(*ReleaseRequest)(nil),    // 4: shopapi.inventory.v1.ReleaseRequest
+	(*ReleaseResponse)(nil),   // 5: shopapi.inventory.v1.ReleaseResponse
 }
 var file_proto_inventory_proto_depIdxs = []int32{
 	1, // 0: shopapi.inventory.v1.Inventory.GetProduct:input_type -> shopapi.inventory.v1.GetProductRequest
 	2, // 1: shopapi.inventory.v1.Inventory.Reserve:input_type -> shopapi.inventory.v1.ReserveRequest
-	0, // 2: shopapi.inventory.v1.Inventory.GetProduct:output_type -> shopapi.inventory.v1.Product
-	3, // 3: shopapi.inventory.v1.Inventory.Reserve:output_type -> shopapi.inventory.v1.ReserveResponse
-	2, // [2:4] is the sub-list for method output_type
-	0, // [0:2] is the sub-list for method input_type
+	4, // 2: shopapi.inventory.v1.Inventory.Release:input_type -> shopapi.inventory.v1.ReleaseRequest
+	0, // 3: shopapi.inventory.v1.Inventory.GetProduct:output_type -> shopapi.inventory.v1.Product
+	3, // 4: shopapi.inventory.v1.Inventory.Reserve:output_type -> shopapi.inventory.v1.ReserveResponse
+	5, // 5: shopapi.inventory.v1.Inventory.Release:output_type -> shopapi.inventory.v1.ReleaseResponse
+	3, // [3:6] is the sub-list for method output_type
+	0, // [0:3] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -304,7 +411,7 @@ func file_proto_inventory_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_inventory_proto_rawDesc), len(file_proto_inventory_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
