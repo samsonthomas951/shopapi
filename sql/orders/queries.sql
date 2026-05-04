@@ -17,3 +17,10 @@ SELECT * FROM orders
 WHERE id > $1
 ORDER BY id ASC
 LIMIT $2;
+
+-- name: UpdateOrderStatus :one
+UPDATE orders
+SET status     = $2,
+    updated_at = NOW()
+WHERE id = $1
+RETURNING *;

@@ -38,8 +38,17 @@ func (s *Store) GetOrder(ctx context.Context, id int64) (db.Order, error) {
 	return o, err
 }
 
-// ListOrders returns up to `limit` orders. If customerID is non-empty,
-// filters to that customer. Returns next cursor (0 = no more).
+func (s *Store) UpdateStatus(ctx context.Context, id int64, status string) (db.Order, error) {
+	o, err := s.q.UpdateOrderStatus(ctx, db.UpdateOrderStatusParams{
+		ID:     id,
+		Status: status,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Order{}, ErrNotFound
+	}
+	return o, err
+}
+
 func (s *Store) ListOrders(ctx context.Context, customerID string, limit int32, after int64) ([]db.Order, int64, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20

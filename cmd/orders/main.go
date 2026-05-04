@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/reflection"
 
 	"github.com/samsonthomas951/shopapi/internal/dbpool"
+	"github.com/samsonthomas951/shopapi/internal/events"
 	"github.com/samsonthomas951/shopapi/internal/orders"
 	pb "github.com/samsonthomas951/shopapi/internal/pb/ordersv1"
 )
@@ -29,7 +30,12 @@ func main() {
 	}
 	invTarget := os.Getenv("INVENTORY_GRPC")
 	if invTarget == "" {
-		slog.Error("INVENTORY_GRPC is required (e.g. localhost:9002 or inventory:9002)")
+		slog.Error("INVENTORY_GRPC is required")
+		os.Exit(1)
+	}
+	natsURL := os.Getenv("NATS_URL")
+	if natsURL == "" {
+		slog.Error("NATS_URL is required")
 		os.Exit(1)
 	}
 	port := os.Getenv("PORT")
@@ -47,7 +53,20 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
-	slog.Info("connected to db")
+
+	bus, err := events.Connect(ctx, natsURL)
+	if err != nil {
+		slog.Error("nats", "err", err)
+		os.Exit(1)
+	}
+	defer bus.Close()
+
+	// Ensure the ORDERS stream exists. Idempotent.
+	if err := bus.EnsureStream(ctx, events.StreamOrders, []string{"order.>"}); err != nil {
+		slog.Error("ensure stream", "err", err)
+		os.Exit(1)
+	}
+	slog.Info("nats + stream ready")
 
 	invClient, err := orders.NewGRPCInventoryClient(invTarget)
 	if err != nil {
@@ -55,7 +74,6 @@ func main() {
 		os.Exit(1)
 	}
 	defer invClient.Close()
-	slog.Info("inventory client ready", "target", invTarget)
 
 	addr := ":" + port
 	lis, err := net.Listen("tcp", addr)
@@ -65,7 +83,7 @@ func main() {
 	}
 
 	store := orders.NewStore(pool)
-	srv := orders.NewServer(store, invClient)
+	srv := orders.NewServer(store, invClient, bus)
 	grpcSrv := grpc.NewServer()
 	pb.RegisterOrdersServer(grpcSrv, srv)
 	reflection.Register(grpcSrv)
@@ -85,7 +103,6 @@ func main() {
 	case <-ctx.Done():
 		slog.Info("shutdown signal received")
 	}
-	slog.Info("graceful stop...")
 	grpcSrv.GracefulStop()
 	slog.Info("shutdown complete")
 }

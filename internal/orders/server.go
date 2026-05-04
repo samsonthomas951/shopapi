@@ -3,11 +3,13 @@ package orders
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/samsonthomas951/shopapi/internal/events"
 	pb "github.com/samsonthomas951/shopapi/internal/pb/ordersv1"
 )
 
@@ -15,10 +17,11 @@ type Server struct {
 	pb.UnimplementedOrdersServer
 	store     *Store
 	inventory InventoryClient
+	bus       *events.Bus
 }
 
-func NewServer(store *Store, inv InventoryClient) *Server {
-	return &Server{store: store, inventory: inv}
+func NewServer(store *Store, inv InventoryClient, bus *events.Bus) *Server {
+	return &Server{store: store, inventory: inv, bus: bus}
 }
 
 func (s *Server) CreateOrder(ctx context.Context, req *pb.CreateOrderRequest) (*pb.Order, error) {
@@ -32,25 +35,56 @@ func (s *Server) CreateOrder(ctx context.Context, req *pb.CreateOrderRequest) (*
 		return nil, status.Error(codes.InvalidArgument, "quantity must be positive")
 	}
 
-	// Step 1: get the price from inventory.
 	priceCents, err := s.inventory.GetPrice(ctx, req.GetProductId())
 	if err != nil {
 		return nil, mapInventoryErr(err)
 	}
 
-	// Step 2: reserve stock from inventory.
 	if _, err := s.inventory.Reserve(ctx, req.GetProductId(), req.GetQuantity()); err != nil {
 		return nil, mapInventoryErr(err)
 	}
 
-	// Step 3: persist the order.
 	totalCents := priceCents * int64(req.GetQuantity())
 	o, err := s.store.CreateOrder(ctx, req.GetCustomerId(), req.GetProductId(), req.GetQuantity(), totalCents)
 	if err != nil {
-		// At this point stock is reserved but the order failed to save.
-		// Real systems would compensate (release stock). We'll add that
-		// in Part 2 with the saga pattern.
+		// Compensate: release the stock we just reserved. Best effort —
+		// if this fails we log and move on. A periodic reconciliation
+		// job (out of scope here) would catch leaked reservations.
+		if _, relErr := s.inventory.Release(ctx, req.GetProductId(), req.GetQuantity()); relErr != nil {
+			slog.ErrorContext(ctx, "failed to compensate stock after order write failure",
+				"err", relErr, "product_id", req.GetProductId(), "qty", req.GetQuantity())
+		}
 		return nil, status.Errorf(codes.Internal, "create order: %v", err)
+	}
+
+	// Publish order.created. If the publish fails we have a problem:
+	// the order exists in our DB but no downstream service knows.
+	// In production you'd use the transactional outbox pattern — write
+	// the event to a `outbox` table inside the same DB transaction as
+	// the order, then have a separate publisher drain it. For this
+	// tutorial we publish best-effort and log on failure; a periodic
+	// "find pending_payment orders older than 5 minutes" job would
+	// catch stragglers.
+	evt := events.OrderCreated{
+		EventEnvelope: events.EventEnvelope{
+			EventID:    events.NewID(),
+			Version:    1,
+			Source:     "orders",
+			OccurredAt: time.Now().UTC(),
+		},
+		OrderID:    o.ID,
+		CustomerID: o.CustomerID,
+		ProductID:  o.ProductID,
+		Quantity:   o.Quantity,
+		TotalCents: o.TotalCents,
+	}
+	if err := s.bus.Publish(ctx, events.SubjectOrderCreated, evt); err != nil {
+		slog.ErrorContext(ctx, "publish order.created failed",
+			"err", err, "order_id", o.ID)
+		// Do not fail the response — the order is real. A reconciler
+		// would re-publish later.
+	} else {
+		slog.InfoContext(ctx, "published order.created", "order_id", o.ID)
 	}
 
 	return toPB(o), nil
@@ -82,11 +116,7 @@ func (s *Server) ListOrders(ctx context.Context, req *pb.ListOrdersRequest) (*pb
 	return &pb.ListOrdersResponse{Orders: out, NextCursor: next}, nil
 }
 
-// mapInventoryErr translates errors from the inventory client into
-// gRPC statuses appropriate for OUR (orders) callers.
 func mapInventoryErr(err error) error {
-	// status.Code(err) returns codes.Unknown for non-gRPC errors,
-	// or the actual code if it came from a gRPC call.
 	switch status.Code(err) {
 	case codes.NotFound:
 		return status.Error(codes.NotFound, "product not found")
