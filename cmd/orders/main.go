@@ -61,12 +61,10 @@ func main() {
 	}
 	defer bus.Close()
 
-	// Ensure the ORDERS stream exists. Idempotent.
 	if err := bus.EnsureStream(ctx, events.StreamOrders, []string{"order.>"}); err != nil {
-		slog.Error("ensure stream", "err", err)
+		slog.Error("ensure orders stream", "err", err)
 		os.Exit(1)
 	}
-	slog.Info("nats + stream ready")
 
 	invClient, err := orders.NewGRPCInventoryClient(invTarget)
 	if err != nil {
@@ -75,6 +73,20 @@ func main() {
 	}
 	defer invClient.Close()
 
+	store := orders.NewStore(pool)
+
+	// Start subscribing to payment.* — the PAYMENTS stream is created
+	// by the payments service. We tolerate it not yet existing on first
+	// boot by retrying briefly (best-effort).
+	sub := orders.NewSubscriber(store, invClient)
+	stopSub, err := sub.Start(ctx, bus)
+	if err != nil {
+		slog.Error("subscribe to payments", "err", err)
+		os.Exit(1)
+	}
+	defer stopSub()
+	slog.Info("subscribed to payment events")
+
 	addr := ":" + port
 	lis, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -82,7 +94,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	store := orders.NewStore(pool)
 	srv := orders.NewServer(store, invClient, bus)
 	grpcSrv := grpc.NewServer()
 	pb.RegisterOrdersServer(grpcSrv, srv)
