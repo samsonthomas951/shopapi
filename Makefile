@@ -33,4 +33,4 @@ ps:
 
 clean:
 	docker compose down -v
-	rm -rf internal/pb internal/inventory/db internal/orders/db
+	rm -rf internal/pb internal/inventory/db internal/orders/db internal/payments/db
