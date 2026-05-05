@@ -7,6 +7,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/samsonthomas951/shopapi/internal/auth"
 	pb "github.com/samsonthomas951/shopapi/internal/pb/inventoryv1"
 )
 
@@ -15,17 +16,17 @@ type grpcInventory struct {
 	client pb.InventoryClient
 }
 
-func NewGRPCInventoryClient(target string) (*grpcInventory, error) {
+// NewGRPCInventoryClient signs every outbound call with the given JWT
+// secret, identifying us as `serviceName`.
+func NewGRPCInventoryClient(target, jwtSecret, serviceName string) (*grpcInventory, error) {
 	conn, err := grpc.NewClient(target,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(auth.UnaryClientInterceptor([]byte(jwtSecret), serviceName)),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("dial inventory: %w", err)
 	}
-	return &grpcInventory{
-		conn:   conn,
-		client: pb.NewInventoryClient(conn),
-	}, nil
+	return &grpcInventory{conn: conn, client: pb.NewInventoryClient(conn)}, nil
 }
 
 func (c *grpcInventory) Close() error { return c.conn.Close() }

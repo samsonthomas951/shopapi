@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 
+	"github.com/samsonthomas951/shopapi/internal/auth"
 	"github.com/samsonthomas951/shopapi/internal/dbpool"
 	"github.com/samsonthomas951/shopapi/internal/inventory"
 	pb "github.com/samsonthomas951/shopapi/internal/pb/inventoryv1"
@@ -25,6 +26,11 @@ func main() {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		slog.Error("DATABASE_URL is required")
+		os.Exit(1)
+	}
+	jwtSecret := os.Getenv("JWT_SECRET")
+	if jwtSecret == "" {
+		slog.Error("JWT_SECRET is required")
 		os.Exit(1)
 	}
 	port := os.Getenv("PORT")
@@ -42,7 +48,6 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
-	slog.Info("connected to db")
 
 	addr := ":" + port
 	lis, err := net.Listen("tcp", addr)
@@ -51,7 +56,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	grpcSrv := grpc.NewServer()
+	grpcSrv := grpc.NewServer(
+		grpc.UnaryInterceptor(auth.UnaryServerInterceptor([]byte(jwtSecret))),
+	)
 	pb.RegisterInventoryServer(grpcSrv, inventory.NewServer(inventory.NewStore(pool)))
 	reflection.Register(grpcSrv)
 
@@ -70,8 +77,6 @@ func main() {
 	case <-ctx.Done():
 		slog.Info("shutdown signal received")
 	}
-
-	slog.Info("graceful stop...")
 	grpcSrv.GracefulStop()
 	slog.Info("shutdown complete")
 }

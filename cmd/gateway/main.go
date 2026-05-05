@@ -21,21 +21,16 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-	ordersTarget := os.Getenv("ORDERS_GRPC")
-	if ordersTarget == "" {
-		slog.Error("ORDERS_GRPC is required")
-		os.Exit(1)
-	}
+	port := envOr("PORT", "8080")
+	ordersTarget := mustEnv("ORDERS_GRPC")
+	jwtSecret := mustEnv("JWT_SECRET")
+	serviceName := mustEnv("SERVICE_NAME")
 
 	ctx, stop := signal.NotifyContext(context.Background(),
 		syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	clients, err := gateway.NewClients(ordersTarget)
+	clients, err := gateway.NewClients(ordersTarget, jwtSecret, serviceName)
 	if err != nil {
 		slog.Error("init clients", "err", err)
 		os.Exit(1)
@@ -85,4 +80,20 @@ func main() {
 	defer cancel()
 	srv.Shutdown(shutdownCtx)
 	slog.Info("shutdown complete")
+}
+
+func mustEnv(k string) string {
+	v := os.Getenv(k)
+	if v == "" {
+		slog.Error("env var required", "name", k)
+		os.Exit(1)
+	}
+	return v
+}
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
 }

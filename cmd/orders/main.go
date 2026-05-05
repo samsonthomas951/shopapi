@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 
+	"github.com/samsonthomas951/shopapi/internal/auth"
 	"github.com/samsonthomas951/shopapi/internal/dbpool"
 	"github.com/samsonthomas951/shopapi/internal/events"
 	"github.com/samsonthomas951/shopapi/internal/orders"
@@ -23,25 +24,12 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		slog.Error("DATABASE_URL is required")
-		os.Exit(1)
-	}
-	invTarget := os.Getenv("INVENTORY_GRPC")
-	if invTarget == "" {
-		slog.Error("INVENTORY_GRPC is required")
-		os.Exit(1)
-	}
-	natsURL := os.Getenv("NATS_URL")
-	if natsURL == "" {
-		slog.Error("NATS_URL is required")
-		os.Exit(1)
-	}
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "9001"
-	}
+	dsn := mustEnv("DATABASE_URL")
+	invTarget := mustEnv("INVENTORY_GRPC")
+	natsURL := mustEnv("NATS_URL")
+	jwtSecret := mustEnv("JWT_SECRET")
+	serviceName := mustEnv("SERVICE_NAME")
+	port := envOr("PORT", "9001")
 
 	ctx, stop := signal.NotifyContext(context.Background(),
 		syscall.SIGINT, syscall.SIGTERM)
@@ -66,7 +54,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	invClient, err := orders.NewGRPCInventoryClient(invTarget)
+	invClient, err := orders.NewGRPCInventoryClient(invTarget, jwtSecret, serviceName)
 	if err != nil {
 		slog.Error("inventory client", "err", err)
 		os.Exit(1)
@@ -75,9 +63,6 @@ func main() {
 
 	store := orders.NewStore(pool)
 
-	// Start subscribing to payment.* — the PAYMENTS stream is created
-	// by the payments service. We tolerate it not yet existing on first
-	// boot by retrying briefly (best-effort).
 	sub := orders.NewSubscriber(store, invClient)
 	stopSub, err := sub.Start(ctx, bus)
 	if err != nil {
@@ -85,7 +70,6 @@ func main() {
 		os.Exit(1)
 	}
 	defer stopSub()
-	slog.Info("subscribed to payment events")
 
 	addr := ":" + port
 	lis, err := net.Listen("tcp", addr)
@@ -95,7 +79,9 @@ func main() {
 	}
 
 	srv := orders.NewServer(store, invClient, bus)
-	grpcSrv := grpc.NewServer()
+	grpcSrv := grpc.NewServer(
+		grpc.UnaryInterceptor(auth.UnaryServerInterceptor([]byte(jwtSecret))),
+	)
 	pb.RegisterOrdersServer(grpcSrv, srv)
 	reflection.Register(grpcSrv)
 
@@ -116,4 +102,20 @@ func main() {
 	}
 	grpcSrv.GracefulStop()
 	slog.Info("shutdown complete")
+}
+
+func mustEnv(k string) string {
+	v := os.Getenv(k)
+	if v == "" {
+		slog.Error("env var required", "name", k)
+		os.Exit(1)
+	}
+	return v
+}
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
 }
