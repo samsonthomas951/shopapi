@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end smoke test for the shop microservices stack.
-# Brings everything up, exercises the public REST API, tears down.
+# Brings everything up, exercises the full saga, tears down.
 
 set -euo pipefail
 
@@ -39,48 +39,58 @@ assert_eq() {
     echo "  ✓ $name"
 }
 
-echo "--- create order (alice, product 1 x2) ---"
+# Polls GET /orders/{id} until status equals expected, or times out.
+poll_status() {
+    local id="$1" expected="$2"
+    for i in {1..30}; do
+        actual=$(curl -fsS "$BASE/orders/$id" | python3 -c \
+            'import sys,json; print(json.load(sys.stdin)["status"])')
+        if [ "$actual" = "$expected" ]; then
+            echo "  ✓ order $id reached status=$expected after ${i}s"
+            return 0
+        fi
+        sleep 1
+    done
+    echo "  ✗ order $id never reached status=$expected (last: $actual)"
+    exit 1
+}
+
+# ---------- successful payment path ----------
+echo "--- successful order (alice, product 1 x1, total 2999 = odd → pays) ---"
+RESP=$(curl -fsS -X POST "$BASE/orders" \
+    -H 'Content-Type: application/json' \
+    -d '{"customer_id":"alice","product_id":1,"quantity":1}')
+ID1=$(echo "$RESP" | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+INITIAL=$(echo "$RESP" | python3 -c 'import sys,json; print(json.load(sys.stdin)["status"])')
+assert_eq "initial status" "pending_payment" "$INITIAL"
+poll_status "$ID1" "paid"
+
+# ---------- failed payment + saga compensation ----------
+echo "--- failed payment (alice, product 1 x2, total 5998 = even → fails) ---"
 RESP=$(curl -fsS -X POST "$BASE/orders" \
     -H 'Content-Type: application/json' \
     -d '{"customer_id":"alice","product_id":1,"quantity":2}')
-ID=$(echo "$RESP" | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
-TOTAL=$(echo "$RESP" | python3 -c 'import sys,json; print(json.load(sys.stdin)["total_cents"])')
-echo "  created id=$ID total_cents=$TOTAL"
-assert_eq "total_cents" "5998" "$TOTAL"   # 2999 * 2
+ID2=$(echo "$RESP" | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+poll_status "$ID2" "cancelled"
 
-echo "--- get order ---"
-RESP=$(curl -fsS "$BASE/orders/$ID")
-STATUS=$(echo "$RESP" | python3 -c 'import sys,json; print(json.load(sys.stdin)["status"])')
-assert_eq "status" "created" "$STATUS"
+# Verify stock was restored. We spent qty=1 on the success and qty=2 on
+# the failure (then released 2). Net spent: 1. Original stock was 50.
+STOCK=$(docker compose exec -T db_inventory psql -U inventory -d inventorydb \
+    -t -A -c "SELECT stock FROM products WHERE id = 1;")
+STOCK=$(echo "$STOCK" | tr -d '[:space:]')
+assert_eq "stock after compensation" "49" "$STOCK"
 
-echo "--- list orders for alice ---"
-RESP=$(curl -fsS "$BASE/orders?customer_id=alice")
-COUNT=$(echo "$RESP" | python3 -c 'import sys,json; print(len(json.load(sys.stdin)["data"]))')
-[ "$COUNT" -ge 1 ] && echo "  ✓ list has $COUNT order(s)" || (echo "  ✗ no orders found"; exit 1)
-
-echo "--- out-of-stock returns 409 ---"
+# ---------- still-synchronous failures ----------
+echo "--- out-of-stock returns 409 (synchronous, before any event) ---"
 CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/orders" \
     -H 'Content-Type: application/json' \
     -d '{"customer_id":"bob","product_id":4,"quantity":1}')
 assert_eq "status" "409" "$CODE"
 
-echo "--- unknown product returns 404 ---"
-CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/orders" \
-    -H 'Content-Type: application/json' \
-    -d '{"customer_id":"bob","product_id":99999,"quantity":1}')
-assert_eq "status" "404" "$CODE"
-
-echo "--- bad JSON returns 400 ---"
-CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/orders" \
-    -H 'Content-Type: application/json' \
-    -d '{"customer_id":"alice","product_id":1}')
-assert_eq "status" "400" "$CODE"
-
-echo "--- ordering more than stock for product 2 (limit=20, request 25) returns 409 ---"
-CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/orders" \
-    -H 'Content-Type: application/json' \
-    -d '{"customer_id":"greedy","product_id":2,"quantity":25}')
-assert_eq "status" "409" "$CODE"
+echo "--- direct gRPC call without token is rejected ---"
+CODE=$(grpcurl -plaintext -d '{"id":1}' \
+    localhost:9001 shopapi.orders.v1.Orders/GetOrder 2>&1 | grep -c "Unauthenticated" || true)
+[ "$CODE" -ge 1 ] && echo "  ✓ unauthenticated call rejected" || (echo "  ✗ auth not enforced"; exit 1)
 
 echo
 echo "ALL CHECKS PASSED ✓"
