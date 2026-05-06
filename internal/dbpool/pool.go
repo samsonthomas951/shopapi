@@ -1,6 +1,4 @@
-// Package dbpool centralises pgx pool construction so each service
-// uses the same defaults. Each service still gets its own pool
-// pointing at its own database.
+// Package dbpool centralises pgx pool construction.
 package dbpool
 
 import (
@@ -8,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -22,6 +21,10 @@ func New(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	cfg.MaxConnIdleTime = 30 * time.Minute
 	cfg.HealthCheckPeriod = time.Minute
 	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
+
+	// Hook OTel into pgx's tracer interface. Every Query, Exec,
+	// SendBatch, etc. now produces a span.
+	cfg.ConnConfig.Tracer = otelpgx.NewTracer()
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
