@@ -7,30 +7,35 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/samsonthomas951/shopapi/internal/dbpool"
 	"github.com/samsonthomas951/shopapi/internal/events"
 	"github.com/samsonthomas951/shopapi/internal/payments"
+	"github.com/samsonthomas951/shopapi/internal/telemetry"
 )
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		slog.Error("DATABASE_URL is required")
-		os.Exit(1)
-	}
-	natsURL := os.Getenv("NATS_URL")
-	if natsURL == "" {
-		slog.Error("NATS_URL is required")
-		os.Exit(1)
-	}
+	dsn := mustEnv("DATABASE_URL")
+	natsURL := mustEnv("NATS_URL")
 
 	ctx, stop := signal.NotifyContext(context.Background(),
 		syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	otelShutdown, err := telemetry.Setup(ctx, "payments")
+	if err != nil {
+		slog.Error("telemetry", "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = otelShutdown(c)
+	}()
 
 	pool, err := dbpool.New(ctx, dsn)
 	if err != nil {
@@ -38,7 +43,6 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
-	slog.Info("connected to db")
 
 	bus, err := events.Connect(ctx, natsURL)
 	if err != nil {
@@ -47,25 +51,22 @@ func main() {
 	}
 	defer bus.Close()
 
-	// Payments produces payment.* events. We declare its stream here.
 	if err := bus.EnsureStream(ctx, events.StreamPayments, []string{"payment.>"}); err != nil {
 		slog.Error("ensure payments stream", "err", err)
 		os.Exit(1)
 	}
-	slog.Info("payments stream ready")
 
 	proc := payments.NewProcessor(pool, bus)
 
-	// Subscribe to order.created on the ORDERS stream.
 	stop1, err := bus.Subscribe(ctx,
 		events.StreamOrders,
-		"payments-order-created", // durable consumer name
+		"payments-order-created",
 		events.SubjectOrderCreated,
 		func(ctx context.Context, data []byte) error {
 			var evt events.OrderCreated
 			if err := json.Unmarshal(data, &evt); err != nil {
 				slog.ErrorContext(ctx, "bad order.created payload", "err", err)
-				return nil // ack: don't retry malformed messages
+				return nil
 			}
 			return proc.HandleOrderCreated(ctx, evt)
 		},
@@ -79,4 +80,13 @@ func main() {
 
 	<-ctx.Done()
 	slog.Info("shutdown")
+}
+
+func mustEnv(k string) string {
+	v := os.Getenv(k)
+	if v == "" {
+		slog.Error("env var required", "name", k)
+		os.Exit(1)
+	}
+	return v
 }

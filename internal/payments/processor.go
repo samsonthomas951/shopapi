@@ -12,14 +12,17 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/samsonthomas951/shopapi/internal/events"
 	db "github.com/samsonthomas951/shopapi/internal/payments/db"
 )
 
-// Processor is the core of the payments service. It receives
-// order.created events, processes them (idempotently), and publishes
-// payment.succeeded or payment.failed.
+const tracerName = "github.com/samsonthomas951/shopapi/internal/payments"
+
 type Processor struct {
 	pool *pgxpool.Pool
 	q    *db.Queries
@@ -27,43 +30,42 @@ type Processor struct {
 }
 
 func NewProcessor(pool *pgxpool.Pool, bus *events.Bus) *Processor {
-	return &Processor{
-		pool: pool,
-		q:    db.New(pool),
-		bus:  bus,
-	}
+	return &Processor{pool: pool, q: db.New(pool), bus: bus}
 }
 
-// HandleOrderCreated is the consumer callback. Returning an error causes
-// JetStream to NAK and redeliver. Returning nil acks.
 func (p *Processor) HandleOrderCreated(ctx context.Context, evt events.OrderCreated) error {
-	// Idempotency: if a payment already exists for this order, ack and return.
-	// (We're being called again for an event we already handled.)
+	tr := otel.Tracer(tracerName)
+	ctx, span := tr.Start(ctx, "payments.process_order")
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.Int64("order.id", evt.OrderID),
+		attribute.Int64("amount.cents", evt.TotalCents),
+	)
+
 	if existing, err := p.q.GetPaymentByOrderID(ctx, evt.OrderID); err == nil {
-		slog.InfoContext(ctx, "payment already exists for order, skipping",
+		span.AddEvent("already_processed",
+			trace.WithAttributes(attribute.String("existing_status", existing.Status)))
+		slog.InfoContext(ctx, "payment already exists, skipping",
 			"order_id", evt.OrderID, "existing_status", existing.Status)
 		return nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
+		span.RecordError(err)
 		return fmt.Errorf("check existing payment: %w", err)
 	}
 
-	// "Process" the payment. Real life: call out to Stripe.
 	success := evt.TotalCents%2 == 1
 	processorPaymentID := uuid.NewString()
+	span.SetAttributes(attribute.Bool("payment.success", success))
 
-	var (
-		statusStr string
-		reason    string
-	)
+	var statusStr, reason string
 	if success {
 		statusStr = "succeeded"
 	} else {
 		statusStr = "failed"
-		reason = "insufficient_funds" // mocked
+		reason = "insufficient_funds"
 	}
 
-	// Persist the result. UNIQUE constraint on order_id means concurrent
-	// duplicate deliveries can't both win.
 	_, err := p.q.CreatePayment(ctx, db.CreatePaymentParams{
 		OrderID:       evt.OrderID,
 		PaymentID:     processorPaymentID,
@@ -72,18 +74,16 @@ func (p *Processor) HandleOrderCreated(ctx context.Context, evt events.OrderCrea
 		FailureReason: reason,
 	})
 	if err != nil {
-		// If the unique constraint fired, another delivery beat us to it.
-		// That's fine — log and ack.
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation {
-			slog.InfoContext(ctx, "concurrent duplicate processed by another worker, skipping",
-				"order_id", evt.OrderID)
+			span.AddEvent("concurrent_duplicate")
 			return nil
 		}
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "insert payment")
 		return fmt.Errorf("insert payment: %w", err)
 	}
 
-	// Publish the outcome.
 	if success {
 		out := events.PaymentSucceeded{
 			EventEnvelope: events.EventEnvelope{
@@ -97,6 +97,7 @@ func (p *Processor) HandleOrderCreated(ctx context.Context, evt events.OrderCrea
 			AmountCents: evt.TotalCents,
 		}
 		if err := p.bus.Publish(ctx, events.SubjectPaymentSucceeded, out); err != nil {
+			span.RecordError(err)
 			return fmt.Errorf("publish payment.succeeded: %w", err)
 		}
 	} else {
@@ -114,13 +115,13 @@ func (p *Processor) HandleOrderCreated(ctx context.Context, evt events.OrderCrea
 			Quantity:    evt.Quantity,
 		}
 		if err := p.bus.Publish(ctx, events.SubjectPaymentFailed, out); err != nil {
+			span.RecordError(err)
 			return fmt.Errorf("publish payment.failed: %w", err)
 		}
 	}
 
 	slog.InfoContext(ctx, "payment processed",
-		"order_id", evt.OrderID,
-		"status", statusStr,
+		"order_id", evt.OrderID, "status", statusStr,
 		"amount_cents", evt.TotalCents)
 	return nil
 }
