@@ -1,11 +1,20 @@
 services:
   # -------- infrastructure --------
+  jaeger:
+    image: jaegertracing/jaeger:2.1.0
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+      - "4318:4318"
+    environment:
+      LOG_LEVEL: warn
+
   nats:
     image: nats:2.10-alpine
     command: ["-js", "-sd", "/data", "-m", "8222"]
     ports:
-      - "4222:4222" # client
-      - "8222:8222" # monitoring
+      - "4222:4222"
+      - "8222:8222"
     volumes:
       - natsdata:/data
     healthcheck:
@@ -119,6 +128,9 @@ services:
       PORT: "9002"
       DATABASE_URL: "postgres://inventory:inventory@db_inventory:5432/inventorydb?sslmode=disable"
       JWT_SECRET: "dev-secret-do-not-use-in-prod"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
+      OTEL_SERVICE_NAME: "inventory"
+      OTEL_RESOURCE_ATTRIBUTES: "service.version=0.3.0,deployment.environment=dev"
     ports:
       - "9002:9002"
     depends_on:
@@ -126,6 +138,8 @@ services:
         condition: service_healthy
       migrate_inventory:
         condition: service_completed_successfully
+      jaeger:
+        condition: service_started
 
   orders:
     build:
@@ -140,6 +154,9 @@ services:
       NATS_URL: "nats://nats:4222"
       JWT_SECRET: "dev-secret-do-not-use-in-prod"
       SERVICE_NAME: "orders"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
+      OTEL_SERVICE_NAME: "orders"
+      OTEL_RESOURCE_ATTRIBUTES: "service.version=0.3.0,deployment.environment=dev"
     ports:
       - "9001:9001"
     depends_on:
@@ -151,7 +168,7 @@ services:
         condition: service_started
       nats:
         condition: service_healthy
-      payments:
+      jaeger:
         condition: service_started
 
   payments:
@@ -165,6 +182,9 @@ services:
       NATS_URL: "nats://nats:4222"
       JWT_SECRET: "dev-secret-do-not-use-in-prod"
       SERVICE_NAME: "payments"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
+      OTEL_SERVICE_NAME: "payments"
+      OTEL_RESOURCE_ATTRIBUTES: "service.version=0.3.0,deployment.environment=dev"
     depends_on:
       db_payments:
         condition: service_healthy
@@ -172,6 +192,8 @@ services:
         condition: service_completed_successfully
       nats:
         condition: service_healthy
+      jaeger:
+        condition: service_started
 
   gateway:
     build:
@@ -184,10 +206,15 @@ services:
       ORDERS_GRPC: "orders:9001"
       JWT_SECRET: "dev-secret-do-not-use-in-prod"
       SERVICE_NAME: "gateway"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
+      OTEL_SERVICE_NAME: "gateway"
+      OTEL_RESOURCE_ATTRIBUTES: "service.version=0.3.0,deployment.environment=dev"
     ports:
       - "8080:8080"
     depends_on:
       orders:
+        condition: service_started
+      jaeger:
         condition: service_started
 
 volumes:

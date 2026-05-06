@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
+	jwt "github.com/golang-jwt/jwt/v5"
 )
 
 const (
@@ -22,7 +22,7 @@ const (
 // Claims are the JWT claims we put in inter-service tokens.
 type Claims struct {
 	jwt.RegisteredClaims
-	Service string `json:"svc"`  // issuing service name
+	Service string `json:"svc"` // issuing service name
 }
 
 // Sign creates a token saying "I am `service`, valid for the next 5 minutes".
@@ -33,7 +33,7 @@ func Sign(secret []byte, service string) (string, error) {
 			Issuer:    service,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(tokenLifetime)),
-			NotBefore: jwt.NewNumericDate(now.Add(-30 * time.Second)),  // small clock skew
+			NotBefore: jwt.NewNumericDate(now.Add(-30 * time.Second)), // small clock skew
 		},
 		Service: service,
 	}

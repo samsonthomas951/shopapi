@@ -13,8 +13,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/samsonthomas951/shopapi/internal/gateway"
+	"github.com/samsonthomas951/shopapi/internal/telemetry"
 )
 
 func main() {
@@ -29,6 +31,18 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(),
 		syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	otelShutdown, err := telemetry.Setup(ctx, serviceName)
+	if err != nil {
+		slog.Error("telemetry setup", "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = otelShutdown(shutdownCtx)
+	}()
+	slog.Info("telemetry ready")
 
 	clients, err := gateway.NewClients(ordersTarget, jwtSecret, serviceName)
 	if err != nil {
@@ -51,10 +65,23 @@ func main() {
 
 	gateway.MountRoutes(r, clients)
 
+	// Wrap the chi router with otelhttp. Every incoming request gets
+	// a server span named after its route pattern (e.g. "/api/v1/orders").
+	handler := otelhttp.NewHandler(r, "gateway",
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
+			// Use chi's matched route pattern when available — gives
+			// "/api/v1/orders/{id}" instead of "/api/v1/orders/42".
+			if pat := chi.RouteContext(r.Context()).RoutePattern(); pat != "" {
+				return r.Method + " " + pat
+			}
+			return r.Method + " " + r.URL.Path
+		}),
+	)
+
 	addr := ":" + port
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           r,
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
