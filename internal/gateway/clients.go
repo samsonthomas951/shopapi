@@ -3,6 +3,7 @@ package gateway
 import (
 	"fmt"
 
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
@@ -18,6 +19,12 @@ type Clients struct {
 func NewClients(ordersTarget, jwtSecret, serviceName string) (*Clients, error) {
 	ordersConn, err := grpc.NewClient(ordersTarget,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		// otelgrpc has to come BEFORE the auth interceptor — interceptors
+		// run in registration order on the client side. We want OTel to
+		// start the span before auth signs the token (so the span covers
+		// the whole call), and we want auth to put the token in metadata
+		// after OTel has already injected its trace headers.
+		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 		grpc.WithUnaryInterceptor(auth.UnaryClientInterceptor([]byte(jwtSecret), serviceName)),
 	)
 	if err != nil {

@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/samsonthomas951/shopapi/internal/events"
 	"github.com/samsonthomas951/shopapi/internal/orders"
 	pb "github.com/samsonthomas951/shopapi/internal/pb/ordersv1"
+	"github.com/samsonthomas951/shopapi/internal/telemetry"
 )
 
 func main() {
@@ -34,6 +37,17 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(),
 		syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	otelShutdown, err := telemetry.Setup(ctx, serviceName)
+	if err != nil {
+		slog.Error("telemetry", "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = otelShutdown(c)
+	}()
 
 	pool, err := dbpool.New(ctx, dsn)
 	if err != nil {
@@ -80,6 +94,7 @@ func main() {
 
 	srv := orders.NewServer(store, invClient, bus)
 	grpcSrv := grpc.NewServer(
+		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 		grpc.UnaryInterceptor(auth.UnaryServerInterceptor([]byte(jwtSecret))),
 	)
 	pb.RegisterOrdersServer(grpcSrv, srv)
