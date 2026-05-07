@@ -9,12 +9,17 @@ import (
 	ordersv1 "github.com/samsonthomas951/shopapi/internal/pb/ordersv1"
 )
 
-func MountRoutes(r chi.Router, c *Clients) {
+func MountRoutes(r chi.Router, c *Clients, userJWTSecret []byte) {
 	r.Route("/api/v1", func(r chi.Router) {
-		r.Route("/orders", func(r chi.Router) {
-			r.Post("/", createOrder(c))
-			r.Get("/", listOrders(c))
-			r.Get("/{id}", getOrder(c))
+		r.Post("/auth/login", login(userJWTSecret))
+
+		r.Group(func(r chi.Router) {
+			r.Use(RequireUser(userJWTSecret))
+			r.Route("/orders", func(r chi.Router) {
+				r.Post("/", createOrder(c))
+				r.Get("/", listOrders(c))
+				r.Get("/{id}", getOrder(c))
+			})
 		})
 	})
 }
@@ -49,13 +54,21 @@ func toOrderResp(o *ordersv1.Order) orderResponse {
 
 func createOrder(c *Clients) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		user, ok := userFromContext(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "missing user context")
+			return
+		}
 		var in createOrderRequest
 		if err := decodeJSON(r, &in); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if in.CustomerID == "" {
-			writeError(w, http.StatusBadRequest, "customer_id is required")
+		// Reject any client-supplied customer_id that disagrees with the
+		// authenticated subject — closes a tenant-mixing hole. Empty is
+		// fine; we always derive from the token.
+		if in.CustomerID != "" && in.CustomerID != user.Subject {
+			writeError(w, http.StatusForbidden, "customer_id does not match authenticated user")
 			return
 		}
 		if in.ProductID <= 0 {
@@ -68,7 +81,7 @@ func createOrder(c *Clients) http.HandlerFunc {
 		}
 
 		resp, err := c.Orders.CreateOrder(r.Context(), &ordersv1.CreateOrderRequest{
-			CustomerId: in.CustomerID,
+			CustomerId: user.Subject,
 			ProductId:  in.ProductID,
 			Quantity:   in.Quantity,
 		})

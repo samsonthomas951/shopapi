@@ -26,6 +26,7 @@ func main() {
 	port := envOr("PORT", "8080")
 	ordersTarget := mustEnv("ORDERS_GRPC")
 	jwtSecret := mustEnv("JWT_SECRET")
+	userJWTSecret := mustEnv("USER_JWT_SECRET")
 	serviceName := mustEnv("SERVICE_NAME")
 
 	ctx, stop := signal.NotifyContext(context.Background(),
@@ -63,7 +64,7 @@ func main() {
 		w.Write([]byte(`{"status":"ok"}`))
 	})
 
-	gateway.MountRoutes(r, clients)
+	gateway.MountRoutes(r, clients, []byte(userJWTSecret))
 
 	// Wrap the chi router with otelhttp. Every incoming request gets
 	// a server span named after its route pattern (e.g. "/api/v1/orders").

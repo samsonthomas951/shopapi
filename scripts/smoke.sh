@@ -51,7 +51,7 @@ assert_eq() {
 poll_status() {
     local id="$1" expected="$2"
     for i in {1..30}; do
-        actual=$(curl -fsS "$BASE/orders/$id" | python3 -c \
+        actual=$(curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE/orders/$id" | python3 -c \
             'import sys,json; print(json.load(sys.stdin)["status"])')
         if [ "$actual" = "$expected" ]; then
             echo "  ✓ order $id reached status=$expected after ${i}s"
@@ -63,11 +63,27 @@ poll_status() {
     exit 1
 }
 
+# ---------- gateway auth: no token = 401 ----------
+echo "--- POST /orders without token returns 401 ---"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/orders" \
+    -H 'Content-Type: application/json' \
+    -d '{"product_id":1,"quantity":1}')
+assert_eq "no-auth status" "401" "$CODE"
+
+echo "--- log in as alice ---"
+TOKEN=$(curl -fsS -X POST "$BASE/auth/login" \
+    -H 'Content-Type: application/json' \
+    -d '{"customer_id":"alice","password":"alice"}' | python3 -c \
+    'import sys,json; print(json.load(sys.stdin)["token"])')
+[ -n "$TOKEN" ] || { echo "  ✗ login returned empty token"; exit 1; }
+echo "  ✓ got user token"
+
 # ---------- successful payment path ----------
 echo "--- successful order (alice, product 1 x1, total 2999 = odd → pays) ---"
 RESP=$(curl -fsS -X POST "$BASE/orders" \
+    -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' \
-    -d '{"customer_id":"alice","product_id":1,"quantity":1}')
+    -d '{"product_id":1,"quantity":1}')
 ID1=$(echo "$RESP" | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
 INITIAL=$(echo "$RESP" | python3 -c 'import sys,json; print(json.load(sys.stdin)["status"])')
 assert_eq "initial status" "pending_payment" "$INITIAL"
@@ -76,8 +92,9 @@ poll_status "$ID1" "paid"
 # ---------- failed payment + saga compensation ----------
 echo "--- failed payment (alice, product 1 x2, total 5998 = even → fails) ---"
 RESP=$(curl -fsS -X POST "$BASE/orders" \
+    -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' \
-    -d '{"customer_id":"alice","product_id":1,"quantity":2}')
+    -d '{"product_id":1,"quantity":2}')
 ID2=$(echo "$RESP" | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
 poll_status "$ID2" "cancelled"
 
@@ -86,11 +103,23 @@ STOCK=$(docker compose exec -T db_inventory psql -U inventory -d inventorydb \
 STOCK=$(echo "$STOCK" | tr -d '[:space:]')
 assert_eq "stock after compensation" "49" "$STOCK"
 
-echo "--- out-of-stock returns 409 ---"
-CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/orders" \
+echo "--- out-of-stock returns 409 (bob token) ---"
+BOB_TOKEN=$(curl -fsS -X POST "$BASE/auth/login" \
     -H 'Content-Type: application/json' \
-    -d '{"customer_id":"bob","product_id":4,"quantity":1}')
-assert_eq "status" "409" "$CODE"
+    -d '{"customer_id":"bob","password":"bob"}' | python3 -c \
+    'import sys,json; print(json.load(sys.stdin)["token"])')
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/orders" \
+    -H "Authorization: Bearer $BOB_TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d '{"product_id":4,"quantity":1}')
+assert_eq "out-of-stock status" "409" "$CODE"
+
+echo "--- tenant-mixing rejected: alice cannot post order as bob ---"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/orders" \
+    -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d '{"customer_id":"bob","product_id":1,"quantity":1}')
+assert_eq "tenant-mix status" "403" "$CODE"
 
 # ---------- outbox: every successful order has been drained ----------
 echo "--- outbox drained for orders + payments ---"

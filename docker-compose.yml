@@ -206,6 +206,7 @@ services:
       PORT: "8080"
       ORDERS_GRPC: "orders:9001"
       JWT_SECRET: "dev-secret-do-not-use-in-prod"
+      USER_JWT_SECRET: "dev-user-secret-do-not-use-in-prod"
       SERVICE_NAME: "gateway"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
       OTEL_SERVICE_NAME: "gateway"
