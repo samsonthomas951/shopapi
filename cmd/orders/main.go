@@ -19,6 +19,7 @@ import (
 	"github.com/samsonthomas951/shopapi/internal/dbpool"
 	"github.com/samsonthomas951/shopapi/internal/events"
 	"github.com/samsonthomas951/shopapi/internal/orders"
+	"github.com/samsonthomas951/shopapi/internal/outbox"
 	pb "github.com/samsonthomas951/shopapi/internal/pb/ordersv1"
 	"github.com/samsonthomas951/shopapi/internal/telemetry"
 )
@@ -92,7 +93,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	srv := orders.NewServer(store, invClient, bus)
+	go outbox.Run(ctx, pool, bus, outbox.Defaults())
+
+	srv := orders.NewServer(store, invClient)
 	grpcSrv := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 		grpc.UnaryInterceptor(auth.UnaryServerInterceptor([]byte(jwtSecret))),

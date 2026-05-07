@@ -30,6 +30,21 @@ func (s *Store) CreateOrder(ctx context.Context, customerID string, productID in
 	})
 }
 
+// CreateOrderTx runs the insert inside the caller's transaction, so the
+// caller can also write to the outbox table atomically.
+func (s *Store) CreateOrderTx(ctx context.Context, tx pgx.Tx, customerID string, productID int64, qty int32, totalCents int64) (db.Order, error) {
+	return s.q.WithTx(tx).CreateOrder(ctx, db.CreateOrderParams{
+		CustomerID: customerID,
+		ProductID:  productID,
+		Quantity:   qty,
+		TotalCents: totalCents,
+	})
+}
+
+// Pool exposes the underlying pgx pool so the server can begin the
+// outbox-coupled transaction itself.
+func (s *Store) Pool() *pgxpool.Pool { return s.pool }
+
 func (s *Store) GetOrder(ctx context.Context, id int64) (db.Order, error) {
 	o, err := s.q.GetOrder(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {

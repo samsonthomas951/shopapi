@@ -6,10 +6,12 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/samsonthomas951/shopapi/internal/events"
+	"github.com/samsonthomas951/shopapi/internal/outbox"
 	pb "github.com/samsonthomas951/shopapi/internal/pb/ordersv1"
 )
 
@@ -17,11 +19,10 @@ type Server struct {
 	pb.UnimplementedOrdersServer
 	store     *Store
 	inventory InventoryClient
-	bus       *events.Bus
 }
 
-func NewServer(store *Store, inv InventoryClient, bus *events.Bus) *Server {
-	return &Server{store: store, inventory: inv, bus: bus}
+func NewServer(store *Store, inv InventoryClient) *Server {
+	return &Server{store: store, inventory: inv}
 }
 
 func (s *Server) CreateOrder(ctx context.Context, req *pb.CreateOrderRequest) (*pb.Order, error) {
@@ -45,26 +46,38 @@ func (s *Server) CreateOrder(ctx context.Context, req *pb.CreateOrderRequest) (*
 	}
 
 	totalCents := priceCents * int64(req.GetQuantity())
-	o, err := s.store.CreateOrder(ctx, req.GetCustomerId(), req.GetProductId(), req.GetQuantity(), totalCents)
+
+	o, err := s.createOrderWithOutbox(ctx, req.GetCustomerId(), req.GetProductId(), req.GetQuantity(), totalCents)
 	if err != nil {
-		// Compensate: release the stock we just reserved. Best effort —
-		// if this fails we log and move on. A periodic reconciliation
-		// job (out of scope here) would catch leaked reservations.
+		// The DB tx rolled back, so the order does not exist. Release the
+		// stock we reserved before opening the tx. Best effort — a periodic
+		// reconciler (out of scope) would catch any leak.
 		if _, relErr := s.inventory.Release(ctx, req.GetProductId(), req.GetQuantity()); relErr != nil {
-			slog.ErrorContext(ctx, "failed to compensate stock after order write failure",
+			slog.ErrorContext(ctx, "failed to compensate stock after order tx failure",
 				"err", relErr, "product_id", req.GetProductId(), "qty", req.GetQuantity())
 		}
 		return nil, status.Errorf(codes.Internal, "create order: %v", err)
 	}
+	slog.InfoContext(ctx, "order created and outbox written", "order_id", o.ID)
 
-	// Publish order.created. If the publish fails we have a problem:
-	// the order exists in our DB but no downstream service knows.
-	// In production you'd use the transactional outbox pattern — write
-	// the event to a `outbox` table inside the same DB transaction as
-	// the order, then have a separate publisher drain it. For this
-	// tutorial we publish best-effort and log on failure; a periodic
-	// "find pending_payment orders older than 5 minutes" job would
-	// catch stragglers.
+	return toPB(o), nil
+}
+
+// createOrderWithOutbox inserts the order row and the order.created outbox
+// row in one transaction. Either both commit or neither does — no more
+// "DB row exists, NATS never heard about it" gap.
+func (s *Server) createOrderWithOutbox(ctx context.Context, customerID string, productID int64, qty int32, totalCents int64) (ordersDBRow, error) {
+	tx, err := s.store.Pool().BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return ordersDBRow{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	o, err := s.store.CreateOrderTx(ctx, tx, customerID, productID, qty, totalCents)
+	if err != nil {
+		return ordersDBRow{}, err
+	}
+
 	evt := events.OrderCreated{
 		EventEnvelope: events.EventEnvelope{
 			EventID:    events.NewID(),
@@ -78,16 +91,14 @@ func (s *Server) CreateOrder(ctx context.Context, req *pb.CreateOrderRequest) (*
 		Quantity:   o.Quantity,
 		TotalCents: o.TotalCents,
 	}
-	if err := s.bus.Publish(ctx, events.SubjectOrderCreated, evt); err != nil {
-		slog.ErrorContext(ctx, "publish order.created failed",
-			"err", err, "order_id", o.ID)
-		// Do not fail the response — the order is real. A reconciler
-		// would re-publish later.
-	} else {
-		slog.InfoContext(ctx, "published order.created", "order_id", o.ID)
+	if err := outbox.Write(ctx, tx, events.SubjectOrderCreated, evt); err != nil {
+		return ordersDBRow{}, err
 	}
 
-	return toPB(o), nil
+	if err := tx.Commit(ctx); err != nil {
+		return ordersDBRow{}, err
+	}
+	return o, nil
 }
 
 func (s *Server) GetOrder(ctx context.Context, req *pb.GetOrderRequest) (*pb.Order, error) {

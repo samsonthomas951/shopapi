@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/samsonthomas951/shopapi/internal/events"
+	"github.com/samsonthomas951/shopapi/internal/outbox"
 	db "github.com/samsonthomas951/shopapi/internal/payments/db"
 )
 
@@ -26,11 +27,10 @@ const tracerName = "github.com/samsonthomas951/shopapi/internal/payments"
 type Processor struct {
 	pool *pgxpool.Pool
 	q    *db.Queries
-	bus  *events.Bus
 }
 
-func NewProcessor(pool *pgxpool.Pool, bus *events.Bus) *Processor {
-	return &Processor{pool: pool, q: db.New(pool), bus: bus}
+func NewProcessor(pool *pgxpool.Pool) *Processor {
+	return &Processor{pool: pool, q: db.New(pool)}
 }
 
 func (p *Processor) HandleOrderCreated(ctx context.Context, evt events.OrderCreated) error {
@@ -58,34 +58,12 @@ func (p *Processor) HandleOrderCreated(ctx context.Context, evt events.OrderCrea
 	processorPaymentID := uuid.NewString()
 	span.SetAttributes(attribute.Bool("payment.success", success))
 
-	var statusStr, reason string
+	var statusStr, reason, subject string
+	var outEvt any
 	if success {
 		statusStr = "succeeded"
-	} else {
-		statusStr = "failed"
-		reason = "insufficient_funds"
-	}
-
-	_, err := p.q.CreatePayment(ctx, db.CreatePaymentParams{
-		OrderID:       evt.OrderID,
-		PaymentID:     processorPaymentID,
-		AmountCents:   evt.TotalCents,
-		Status:        statusStr,
-		FailureReason: reason,
-	})
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation {
-			span.AddEvent("concurrent_duplicate")
-			return nil
-		}
-		span.RecordError(err)
-		span.SetStatus(codes.Error, "insert payment")
-		return fmt.Errorf("insert payment: %w", err)
-	}
-
-	if success {
-		out := events.PaymentSucceeded{
+		subject = events.SubjectPaymentSucceeded
+		outEvt = events.PaymentSucceeded{
 			EventEnvelope: events.EventEnvelope{
 				EventID:    events.NewID(),
 				Version:    1,
@@ -96,12 +74,11 @@ func (p *Processor) HandleOrderCreated(ctx context.Context, evt events.OrderCrea
 			PaymentID:   processorPaymentID,
 			AmountCents: evt.TotalCents,
 		}
-		if err := p.bus.Publish(ctx, events.SubjectPaymentSucceeded, out); err != nil {
-			span.RecordError(err)
-			return fmt.Errorf("publish payment.succeeded: %w", err)
-		}
 	} else {
-		out := events.PaymentFailed{
+		statusStr = "failed"
+		reason = "insufficient_funds"
+		subject = events.SubjectPaymentFailed
+		outEvt = events.PaymentFailed{
 			EventEnvelope: events.EventEnvelope{
 				EventID:    events.NewID(),
 				Version:    1,
@@ -114,10 +91,42 @@ func (p *Processor) HandleOrderCreated(ctx context.Context, evt events.OrderCrea
 			ProductID:   evt.ProductID,
 			Quantity:    evt.Quantity,
 		}
-		if err := p.bus.Publish(ctx, events.SubjectPaymentFailed, out); err != nil {
-			span.RecordError(err)
-			return fmt.Errorf("publish payment.failed: %w", err)
+	}
+
+	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		span.RecordError(err)
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := p.q.WithTx(tx).CreatePayment(ctx, db.CreatePaymentParams{
+		OrderID:       evt.OrderID,
+		PaymentID:     processorPaymentID,
+		AmountCents:   evt.TotalCents,
+		Status:        statusStr,
+		FailureReason: reason,
+	}); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation {
+			// A concurrent consumer already wrote this payment. The deferred
+			// rollback drops our (would-be) outbox row, so no duplicate event.
+			span.AddEvent("concurrent_duplicate")
+			return nil
 		}
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "insert payment")
+		return fmt.Errorf("insert payment: %w", err)
+	}
+
+	if err := outbox.Write(ctx, tx, subject, outEvt); err != nil {
+		span.RecordError(err)
+		return fmt.Errorf("outbox write %s: %w", subject, err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		span.RecordError(err)
+		return fmt.Errorf("commit: %w", err)
 	}
 
 	slog.InfoContext(ctx, "payment processed",

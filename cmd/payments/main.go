@@ -11,6 +11,7 @@ import (
 
 	"github.com/samsonthomas951/shopapi/internal/dbpool"
 	"github.com/samsonthomas951/shopapi/internal/events"
+	"github.com/samsonthomas951/shopapi/internal/outbox"
 	"github.com/samsonthomas951/shopapi/internal/payments"
 	"github.com/samsonthomas951/shopapi/internal/telemetry"
 )
@@ -56,7 +57,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	proc := payments.NewProcessor(pool, bus)
+	go outbox.Run(ctx, pool, bus, outbox.Defaults())
+
+	proc := payments.NewProcessor(pool)
 
 	stop1, err := bus.Subscribe(ctx,
 		events.StreamOrders,
