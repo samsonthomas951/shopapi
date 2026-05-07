@@ -20,6 +20,7 @@ import (
 	"github.com/samsonthomas951/shopapi/internal/inventory"
 	pb "github.com/samsonthomas951/shopapi/internal/pb/inventoryv1"
 	"github.com/samsonthomas951/shopapi/internal/telemetry"
+	"github.com/samsonthomas951/shopapi/internal/tlsutil"
 )
 
 func main() {
@@ -29,6 +30,9 @@ func main() {
 	dsn := mustEnv("DATABASE_URL")
 	jwtSecret := mustEnv("JWT_SECRET")
 	serviceName := mustEnv("SERVICE_NAME")
+	tlsCert := mustEnv("TLS_CERT")
+	tlsKey := mustEnv("TLS_KEY")
+	tlsCA := mustEnv("TLS_CA")
 	port := envOr("PORT", "9002")
 
 	ctx, stop := signal.NotifyContext(context.Background(),
@@ -66,7 +70,13 @@ func main() {
 		pb.Inventory_Reserve_FullMethodName:    {"orders": true},
 		pb.Inventory_Release_FullMethodName:    {"orders": true},
 	}
+	srvCreds, err := tlsutil.ServerCreds(tlsCert, tlsKey, tlsCA)
+	if err != nil {
+		slog.Error("tls server creds", "err", err)
+		os.Exit(1)
+	}
 	grpcSrv := grpc.NewServer(
+		grpc.Creds(srvCreds),
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 		grpc.UnaryInterceptor(auth.UnaryServerInterceptor([]byte(jwtSecret), acl)),
 	)

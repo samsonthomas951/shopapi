@@ -5,7 +5,7 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/credentials"
 
 	"github.com/samsonthomas951/shopapi/internal/auth"
 	ordersv1 "github.com/samsonthomas951/shopapi/internal/pb/ordersv1"
@@ -16,9 +16,9 @@ type Clients struct {
 	Orders     ordersv1.OrdersClient
 }
 
-func NewClients(ordersTarget, jwtSecret, serviceName string) (*Clients, error) {
+func NewClients(ordersTarget string, creds credentials.TransportCredentials, jwtSecret, serviceName string) (*Clients, error) {
 	ordersConn, err := grpc.NewClient(ordersTarget,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithTransportCredentials(creds),
 		// otelgrpc has to come BEFORE the auth interceptor — interceptors
 		// run in registration order on the client side. We want OTel to
 		// start the span before auth signs the token (so the span covers

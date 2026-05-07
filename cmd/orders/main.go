@@ -22,6 +22,7 @@ import (
 	"github.com/samsonthomas951/shopapi/internal/outbox"
 	pb "github.com/samsonthomas951/shopapi/internal/pb/ordersv1"
 	"github.com/samsonthomas951/shopapi/internal/telemetry"
+	"github.com/samsonthomas951/shopapi/internal/tlsutil"
 )
 
 func main() {
@@ -33,6 +34,10 @@ func main() {
 	natsURL := mustEnv("NATS_URL")
 	jwtSecret := mustEnv("JWT_SECRET")
 	serviceName := mustEnv("SERVICE_NAME")
+	tlsCert := mustEnv("TLS_CERT")
+	tlsKey := mustEnv("TLS_KEY")
+	tlsCA := mustEnv("TLS_CA")
+	invServerName := envOr("INVENTORY_SERVER_NAME", "inventory")
 	port := envOr("PORT", "9001")
 
 	ctx, stop := signal.NotifyContext(context.Background(),
@@ -69,7 +74,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	invClient, err := orders.NewGRPCInventoryClient(invTarget, jwtSecret, serviceName)
+	invCreds, err := tlsutil.ClientCreds(tlsCert, tlsKey, tlsCA, invServerName)
+	if err != nil {
+		slog.Error("tls client creds", "err", err)
+		os.Exit(1)
+	}
+
+	invClient, err := orders.NewGRPCInventoryClient(invTarget, invCreds, jwtSecret, serviceName)
 	if err != nil {
 		slog.Error("inventory client", "err", err)
 		os.Exit(1)
@@ -101,7 +112,13 @@ func main() {
 		pb.Orders_GetOrder_FullMethodName:    {"gateway": true},
 		pb.Orders_ListOrders_FullMethodName:  {"gateway": true},
 	}
+	srvCreds, err := tlsutil.ServerCreds(tlsCert, tlsKey, tlsCA)
+	if err != nil {
+		slog.Error("tls server creds", "err", err)
+		os.Exit(1)
+	}
 	grpcSrv := grpc.NewServer(
+		grpc.Creds(srvCreds),
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 		grpc.UnaryInterceptor(auth.UnaryServerInterceptor([]byte(jwtSecret), acl)),
 	)

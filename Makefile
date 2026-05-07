@@ -1,4 +1,10 @@
-.PHONY: proto sqlc tidy build up down smoke logs ps clean
+.PHONY: proto sqlc tidy build up down smoke logs ps clean certs clean-certs
+
+certs:
+	./scripts/gen-certs.sh
+
+clean-certs:
+	rm -rf certs
 
 proto:
 	@mkdir -p internal/pb
@@ -16,7 +22,7 @@ tidy:
 build:
 	go build ./...
 
-up:
+up: certs
 	docker compose up -d --build
 
 down:

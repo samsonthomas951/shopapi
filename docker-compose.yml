@@ -129,9 +129,14 @@ services:
       DATABASE_URL: "postgres://inventory:inventory@db_inventory:5432/inventorydb?sslmode=disable"
       JWT_SECRET: "dev-secret-do-not-use-in-prod"
       SERVICE_NAME: "inventory"
+      TLS_CERT: "/certs/tls.crt"
+      TLS_KEY:  "/certs/tls.key"
+      TLS_CA:   "/certs/ca.crt"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
       OTEL_SERVICE_NAME: "inventory"
       OTEL_RESOURCE_ATTRIBUTES: "service.version=0.3.0,deployment.environment=dev"
+    volumes:
+      - ./certs/inventory:/certs:ro
     ports:
       - "9002:9002"
     depends_on:
@@ -155,9 +160,14 @@ services:
       NATS_URL: "nats://nats:4222"
       JWT_SECRET: "dev-secret-do-not-use-in-prod"
       SERVICE_NAME: "orders"
+      TLS_CERT: "/certs/tls.crt"
+      TLS_KEY:  "/certs/tls.key"
+      TLS_CA:   "/certs/ca.crt"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
       OTEL_SERVICE_NAME: "orders"
       OTEL_RESOURCE_ATTRIBUTES: "service.version=0.3.0,deployment.environment=dev"
+    volumes:
+      - ./certs/orders:/certs:ro
     ports:
       - "9001:9001"
     depends_on:
@@ -208,9 +218,14 @@ services:
       JWT_SECRET: "dev-secret-do-not-use-in-prod"
       USER_JWT_SECRET: "dev-user-secret-do-not-use-in-prod"
       SERVICE_NAME: "gateway"
+      TLS_CERT: "/certs/tls.crt"
+      TLS_KEY:  "/certs/tls.key"
+      TLS_CA:   "/certs/ca.crt"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
       OTEL_SERVICE_NAME: "gateway"
       OTEL_RESOURCE_ATTRIBUTES: "service.version=0.3.0,deployment.environment=dev"
+    volumes:
+      - ./certs/gateway:/certs:ro
     ports:
       - "8080:8080"
     depends_on:

@@ -13,3 +13,6 @@ coverage.txt
 
 # editor
 *.swp
+
+# generated mTLS dev certs (regenerate with `make certs`)
+/certs/

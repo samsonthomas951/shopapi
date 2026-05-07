@@ -17,6 +17,7 @@ import (
 
 	"github.com/samsonthomas951/shopapi/internal/gateway"
 	"github.com/samsonthomas951/shopapi/internal/telemetry"
+	"github.com/samsonthomas951/shopapi/internal/tlsutil"
 )
 
 func main() {
@@ -28,6 +29,10 @@ func main() {
 	jwtSecret := mustEnv("JWT_SECRET")
 	userJWTSecret := mustEnv("USER_JWT_SECRET")
 	serviceName := mustEnv("SERVICE_NAME")
+	tlsCert := mustEnv("TLS_CERT")
+	tlsKey := mustEnv("TLS_KEY")
+	tlsCA := mustEnv("TLS_CA")
+	ordersServerName := envOr("ORDERS_SERVER_NAME", "orders")
 
 	ctx, stop := signal.NotifyContext(context.Background(),
 		syscall.SIGINT, syscall.SIGTERM)
@@ -45,7 +50,13 @@ func main() {
 	}()
 	slog.Info("telemetry ready")
 
-	clients, err := gateway.NewClients(ordersTarget, jwtSecret, serviceName)
+	creds, err := tlsutil.ClientCreds(tlsCert, tlsKey, tlsCA, ordersServerName)
+	if err != nil {
+		slog.Error("tls client creds", "err", err)
+		os.Exit(1)
+	}
+
+	clients, err := gateway.NewClients(ordersTarget, creds, jwtSecret, serviceName)
 	if err != nil {
 		slog.Error("init clients", "err", err)
 		os.Exit(1)

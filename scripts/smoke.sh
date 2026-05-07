@@ -165,6 +165,26 @@ STOCK_AFTER=$(docker compose exec -T db_inventory psql -U inventory -d inventory
 STOCK_AFTER=$(echo "$STOCK_AFTER" | tr -d '[:space:]')
 assert_eq "stock unchanged after no-op replay" "$STOCK_BEFORE" "$STOCK_AFTER"
 
+# ---------- mTLS: server presents a cert that verifies against our CA ----------
+# (Negative — anonymous client — is awkward to assert under TLS 1.3 since
+# the handshake "completes" before the server demands a client cert. The
+# rest of the smoke is the negative test in disguise: orders/inventory
+# only respond to gRPC over mTLS, so every order paid above proves mTLS
+# is actually wired end-to-end.)
+echo "--- mTLS: orders presents valid cert chain ---"
+HANDSHAKE=$(openssl s_client -connect localhost:9001 \
+    -CAfile certs/ca.crt \
+    -cert certs/gateway/tls.crt -key certs/gateway/tls.key \
+    -servername orders \
+    -verify_return_error </dev/null 2>&1 || true)
+if echo "$HANDSHAKE" | grep -q "Verify return code: 0"; then
+    echo "  ✓ orders presents cert chain that verifies against our CA"
+else
+    echo "  ✗ orders cert did not verify"
+    echo "$HANDSHAKE" | tail -10
+    exit 1
+fi
+
 # ---------- traces exported to jaeger ----------
 echo "--- waiting for spans to flush (batch timeout 2s) ---"
 sleep 4
