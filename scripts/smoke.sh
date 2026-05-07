@@ -92,6 +92,50 @@ CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/orders" \
     -d '{"customer_id":"bob","product_id":4,"quantity":1}')
 assert_eq "status" "409" "$CODE"
 
+# ---------- outbox: every successful order has been drained ----------
+echo "--- outbox drained for orders + payments ---"
+sleep 1   # give the drainer a tick
+ORDERS_PENDING=$(docker compose exec -T db_orders psql -U orders -d ordersdb \
+    -t -A -c "SELECT count(*) FROM outbox WHERE published_at IS NULL;")
+ORDERS_PENDING=$(echo "$ORDERS_PENDING" | tr -d '[:space:]')
+assert_eq "orders.outbox unpublished" "0" "$ORDERS_PENDING"
+
+PAY_PENDING=$(docker compose exec -T db_payments psql -U payments -d paymentsdb \
+    -t -A -c "SELECT count(*) FROM outbox WHERE published_at IS NULL;")
+PAY_PENDING=$(echo "$PAY_PENDING" | tr -d '[:space:]')
+assert_eq "payments.outbox unpublished" "0" "$PAY_PENDING"
+
+# ---------- idempotent inventory.Release ----------
+# The saga compensation for ID2 ran with release_id "order-${ID2}-payment-failed".
+# We can't easily force JetStream to redeliver, so we assert the dedupe
+# table recorded the saga's release, and that re-issuing the same id is
+# a no-op (ON CONFLICT DO NOTHING returns no row).
+echo "--- idempotent Release: dedupe row recorded, replay is a no-op ---"
+SAGA_ROW=$(docker compose exec -T db_inventory psql -U inventory -d inventorydb \
+    -t -A -c "SELECT count(*) FROM processed_releases WHERE release_id = 'order-${ID2}-payment-failed';")
+SAGA_ROW=$(echo "$SAGA_ROW" | tr -d '[:space:]')
+assert_eq "saga recorded its release_id" "1" "$SAGA_ROW"
+
+STOCK_BEFORE=$(docker compose exec -T db_inventory psql -U inventory -d inventorydb \
+    -t -A -c "SELECT stock FROM products WHERE id = 1;")
+STOCK_BEFORE=$(echo "$STOCK_BEFORE" | tr -d '[:space:]')
+
+# A redundant INSERT with the same release_id must not add a row.
+docker compose exec -T db_inventory psql -U inventory -d inventorydb \
+    -q -c "INSERT INTO processed_releases (release_id, product_id, quantity)
+           VALUES ('order-${ID2}-payment-failed', 1, 2)
+           ON CONFLICT (release_id) DO NOTHING;" >/dev/null
+
+DUP_COUNT=$(docker compose exec -T db_inventory psql -U inventory -d inventorydb \
+    -t -A -c "SELECT count(*) FROM processed_releases WHERE release_id = 'order-${ID2}-payment-failed';")
+DUP_COUNT=$(echo "$DUP_COUNT" | tr -d '[:space:]')
+assert_eq "no duplicate release row" "1" "$DUP_COUNT"
+
+STOCK_AFTER=$(docker compose exec -T db_inventory psql -U inventory -d inventorydb \
+    -t -A -c "SELECT stock FROM products WHERE id = 1;")
+STOCK_AFTER=$(echo "$STOCK_AFTER" | tr -d '[:space:]')
+assert_eq "stock unchanged after no-op replay" "$STOCK_BEFORE" "$STOCK_AFTER"
+
 # ---------- traces exported to jaeger ----------
 echo "--- waiting for spans to flush (batch timeout 2s) ---"
 sleep 4

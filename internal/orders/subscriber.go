@@ -129,9 +129,12 @@ func (s *Subscriber) handlePaymentFailed(ctx context.Context, data []byte) error
 		return nil
 	}
 
-	// Compensation step: release stock.
+	// Compensation step: release stock. The release_id is order-scoped so
+	// JetStream redelivery of the same payment.failed event dedupes —
+	// inventory.Release will see the second insert as a no-op.
+	releaseID := fmt.Sprintf("order-%d-payment-failed", evt.OrderID)
 	releaseCtx, releaseSpan := tr.Start(ctx, "saga.release_stock")
-	if _, err := s.inventory.Release(releaseCtx, evt.ProductID, evt.Quantity); err != nil {
+	if _, err := s.inventory.Release(releaseCtx, releaseID, evt.ProductID, evt.Quantity); err != nil {
 		releaseSpan.RecordError(err)
 		releaseSpan.End()
 		return fmt.Errorf("release stock: %w", err)

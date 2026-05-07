@@ -8,6 +8,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ProcessedRelease struct {
+	ReleaseID  string             `json:"release_id"`
+	ProductID  int64              `json:"product_id"`
+	Quantity   int32              `json:"quantity"`
+	ReleasedAt pgtype.Timestamptz `json:"released_at"`
+}
+
 type Product struct {
 	ID         int64              `json:"id"`
 	Sku        string             `json:"sku"`

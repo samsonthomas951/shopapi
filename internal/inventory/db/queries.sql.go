@@ -60,6 +60,29 @@ func (q *Queries) ListProducts(ctx context.Context) ([]Product, error) {
 	return items, nil
 }
 
+const markReleaseProcessed = `-- name: MarkReleaseProcessed :execrows
+INSERT INTO processed_releases (release_id, product_id, quantity)
+VALUES ($1, $2, $3)
+ON CONFLICT (release_id) DO NOTHING
+`
+
+type MarkReleaseProcessedParams struct {
+	ReleaseID string `json:"release_id"`
+	ProductID int64  `json:"product_id"`
+	Quantity  int32  `json:"quantity"`
+}
+
+// Records a processed release. Returns 1 on the first call for a given
+// release_id and 0 on every subsequent call. Callers branch on the row
+// count to decide whether to actually credit stock.
+func (q *Queries) MarkReleaseProcessed(ctx context.Context, arg MarkReleaseProcessedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markReleaseProcessed, arg.ReleaseID, arg.ProductID, arg.Quantity)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const releaseStock = `-- name: ReleaseStock :one
 UPDATE products
 SET stock = stock + $2,

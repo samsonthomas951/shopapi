@@ -13,10 +13,10 @@ service Inventory {
 
   // Release atomically increments stock — used to compensate for
   // a previously successful Reserve when downstream processing fails
-  // (e.g. payment declined). Idempotent in the sense that callers may
-  // safely retry on transient errors; the operation itself is not
-  // automatically idempotent — you must not call it twice for the
-  // same logical reservation.
+  // (e.g. payment declined). Idempotent on release_id: the server
+  // dedupes via a processed_releases table, so a caller may safely
+  // retry the same release_id (e.g. on saga redelivery) without
+  // double-crediting stock.
   rpc Release(ReleaseRequest) returns (ReleaseResponse);
 }
 
@@ -42,8 +42,13 @@ message ReserveResponse {
 }
 
 message ReleaseRequest {
-  int64 product_id = 1;
-  int32 quantity   = 2;
+  int64  product_id = 1;
+  int32  quantity   = 2;
+  // release_id is a caller-generated, stable id for this logical
+  // release. Repeated calls with the same release_id produce no
+  // additional stock change; the response still returns the current
+  // stock level. Required.
+  string release_id = 3;
 }
 
 message ReleaseResponse {

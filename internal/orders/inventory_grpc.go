@@ -42,10 +42,11 @@ func (c *grpcInventory) Reserve(ctx context.Context, productID int64, qty int32)
 	return resp.GetRemainingStock(), nil
 }
 
-func (c *grpcInventory) Release(ctx context.Context, productID int64, qty int32) (int32, error) {
+func (c *grpcInventory) Release(ctx context.Context, releaseID string, productID int64, qty int32) (int32, error) {
 	resp, err := c.client.Release(ctx, &pb.ReleaseRequest{
 		ProductId: productID,
 		Quantity:  qty,
+		ReleaseId: releaseID,
 	})
 	if err != nil {
 		return 0, err

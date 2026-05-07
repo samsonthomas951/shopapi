@@ -18,3 +18,14 @@ type Order struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
 }
+
+type Outbox struct {
+	ID           int64              `json:"id"`
+	Subject      string             `json:"subject"`
+	Payload      []byte             `json:"payload"`
+	TraceCarrier []byte             `json:"trace_carrier"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	PublishedAt  pgtype.Timestamptz `json:"published_at"`
+	Attempts     int32              `json:"attempts"`
+	LastError    pgtype.Text        `json:"last_error"`
+}

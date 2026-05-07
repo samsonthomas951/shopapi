@@ -65,7 +65,10 @@ func (s *Server) Release(ctx context.Context, req *pb.ReleaseRequest) (*pb.Relea
 	if req.GetQuantity() <= 0 {
 		return nil, status.Error(codes.InvalidArgument, "quantity must be positive")
 	}
-	remaining, err := s.store.Release(ctx, req.GetProductId(), req.GetQuantity())
+	if req.GetReleaseId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "release_id is required")
+	}
+	remaining, err := s.store.Release(ctx, req.GetReleaseId(), req.GetProductId(), req.GetQuantity())
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return nil, status.Error(codes.NotFound, "product not found")

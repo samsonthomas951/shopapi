@@ -3,6 +3,7 @@ package orders
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -45,6 +46,10 @@ func (s *Server) CreateOrder(ctx context.Context, req *pb.CreateOrderRequest) (*
 		return nil, mapInventoryErr(err)
 	}
 
+	// Stable id for the (potential) rollback Release. Per-request, so a
+	// retried client request gets a fresh id with a fresh reservation.
+	rollbackReleaseID := fmt.Sprintf("rollback-%s", events.NewID())
+
 	totalCents := priceCents * int64(req.GetQuantity())
 
 	o, err := s.createOrderWithOutbox(ctx, req.GetCustomerId(), req.GetProductId(), req.GetQuantity(), totalCents)
@@ -52,7 +57,7 @@ func (s *Server) CreateOrder(ctx context.Context, req *pb.CreateOrderRequest) (*
 		// The DB tx rolled back, so the order does not exist. Release the
 		// stock we reserved before opening the tx. Best effort — a periodic
 		// reconciler (out of scope) would catch any leak.
-		if _, relErr := s.inventory.Release(ctx, req.GetProductId(), req.GetQuantity()); relErr != nil {
+		if _, relErr := s.inventory.Release(ctx, rollbackReleaseID, req.GetProductId(), req.GetQuantity()); relErr != nil {
 			slog.ErrorContext(ctx, "failed to compensate stock after order tx failure",
 				"err", relErr, "product_id", req.GetProductId(), "qty", req.GetQuantity())
 		}
