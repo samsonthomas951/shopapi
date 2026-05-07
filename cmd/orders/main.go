@@ -96,9 +96,14 @@ func main() {
 	go outbox.Run(ctx, pool, bus, outbox.Defaults())
 
 	srv := orders.NewServer(store, invClient)
+	acl := auth.ACL{
+		pb.Orders_CreateOrder_FullMethodName: {"gateway": true},
+		pb.Orders_GetOrder_FullMethodName:    {"gateway": true},
+		pb.Orders_ListOrders_FullMethodName:  {"gateway": true},
+	}
 	grpcSrv := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-		grpc.UnaryInterceptor(auth.UnaryServerInterceptor([]byte(jwtSecret))),
+		grpc.UnaryInterceptor(auth.UnaryServerInterceptor([]byte(jwtSecret), acl)),
 	)
 	pb.RegisterOrdersServer(grpcSrv, srv)
 	reflection.Register(grpcSrv)

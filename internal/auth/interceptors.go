@@ -40,7 +40,10 @@ func UnaryClientInterceptor(secret []byte, service string) grpc.UnaryClientInter
 
 // UnaryServerInterceptor verifies incoming calls. On success, the
 // issuing service name is stuffed into the request context.
-func UnaryServerInterceptor(secret []byte) grpc.UnaryServerInterceptor {
+//
+// `acl` gates which caller may invoke which method; pass nil to keep
+// behaviour purely-authentication (every authenticated caller allowed).
+func UnaryServerInterceptor(secret []byte, acl ACL) grpc.UnaryServerInterceptor {
 	return func(
 		ctx context.Context,
 		req any,
@@ -67,6 +70,10 @@ func UnaryServerInterceptor(secret []byte) grpc.UnaryServerInterceptor {
 		caller, err := Verify(secret, strings.TrimPrefix(raw, bearerPfx))
 		if err != nil {
 			return nil, status.Errorf(codes.Unauthenticated, "verify token: %v", err)
+		}
+		if !acl.Allow(info.FullMethod, caller) {
+			return nil, status.Errorf(codes.PermissionDenied,
+				"%s not allowed to call %s", caller, info.FullMethod)
 		}
 		ctx = context.WithValue(ctx, ContextKey{}, caller)
 		return handler(ctx, req)

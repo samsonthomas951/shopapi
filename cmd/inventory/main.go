@@ -9,31 +9,42 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/reflection"
 
+	"github.com/samsonthomas951/shopapi/internal/auth"
 	"github.com/samsonthomas951/shopapi/internal/dbpool"
 	"github.com/samsonthomas951/shopapi/internal/inventory"
 	pb "github.com/samsonthomas951/shopapi/internal/pb/inventoryv1"
+	"github.com/samsonthomas951/shopapi/internal/telemetry"
 )
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		slog.Error("DATABASE_URL is required")
-		os.Exit(1)
-	}
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "9002"
-	}
+	dsn := mustEnv("DATABASE_URL")
+	jwtSecret := mustEnv("JWT_SECRET")
+	serviceName := mustEnv("SERVICE_NAME")
+	port := envOr("PORT", "9002")
 
 	ctx, stop := signal.NotifyContext(context.Background(),
 		syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	otelShutdown, err := telemetry.Setup(ctx, serviceName)
+	if err != nil {
+		slog.Error("telemetry", "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = otelShutdown(c)
+	}()
 
 	pool, err := dbpool.New(ctx, dsn)
 	if err != nil {
@@ -50,8 +61,17 @@ func main() {
 		os.Exit(1)
 	}
 
-	grpcSrv := grpc.NewServer()
+	acl := auth.ACL{
+		pb.Inventory_GetProduct_FullMethodName: {"orders": true},
+		pb.Inventory_Reserve_FullMethodName:    {"orders": true},
+		pb.Inventory_Release_FullMethodName:    {"orders": true},
+	}
+	grpcSrv := grpc.NewServer(
+		grpc.StatsHandler(otelgrpc.NewServerHandler()),
+		grpc.UnaryInterceptor(auth.UnaryServerInterceptor([]byte(jwtSecret), acl)),
+	)
 	pb.RegisterInventoryServer(grpcSrv, inventory.NewServer(inventory.NewStore(pool)))
+	reflection.Register(grpcSrv)
 
 	serverErr := make(chan error, 1)
 	go func() {
@@ -72,4 +92,20 @@ func main() {
 	slog.Info("graceful stop...")
 	grpcSrv.GracefulStop()
 	slog.Info("shutdown complete")
+}
+
+func mustEnv(k string) string {
+	v := os.Getenv(k)
+	if v == "" {
+		slog.Error("env var required", "name", k)
+		os.Exit(1)
+	}
+	return v
+}
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
 }
