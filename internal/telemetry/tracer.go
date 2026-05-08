@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -64,14 +65,23 @@ func Setup(ctx context.Context, serviceName string) (shutdown func(context.Conte
 		return nil, fmt.Errorf("resource: %w", err)
 	}
 
+	// Sampling. Defaults to keep-all so dev / smoke see every request.
+	// Production overlays should set OTEL_TRACES_SAMPLER_ARG=0.05 (5%)
+	// or similar; ParentBased ensures the gateway's decision propagates
+	// downstream, so a sampled request is sampled at every hop.
+	//
+	// For richer policies (keep all errors + 1% of OK traces) move to
+	// the OTel Collector's tail_sampling processor — head sampling
+	// can't see request status.
+	ratio := envFloat("OTEL_TRACES_SAMPLER_ARG", 1.0)
+	sampler := sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio))
+
 	tp := sdktrace.NewTracerProvider(
 		sdktrace.WithBatcher(exporter,
 			sdktrace.WithBatchTimeout(2*time.Second),
 		),
 		sdktrace.WithResource(res),
-		sdktrace.WithSampler(sdktrace.AlwaysSample()),
-		// Real prod: ParentBased(TraceIDRatioBased(0.05)) — keep 5%
-		// of traces but always finish a parent's children.
+		sdktrace.WithSampler(sampler),
 	)
 
 	otel.SetTracerProvider(tp)
@@ -81,4 +91,16 @@ func Setup(ctx context.Context, serviceName string) (shutdown func(context.Conte
 	))
 
 	return tp.Shutdown, nil
+}
+
+func envFloat(key string, def float64) float64 {
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		return def
+	}
+	return f
 }
