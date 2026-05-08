@@ -54,6 +54,17 @@ func main() {
 		defer cancel()
 		_ = otelShutdown(c)
 	}()
+	metricsShutdown, err := telemetry.SetupMetrics(ctx, serviceName)
+	if err != nil {
+		slog.Error("metrics", "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = metricsShutdown(c)
+	}()
+	orders.InitMetrics()
 
 	pool, err := dbpool.New(ctx, dsn)
 	if err != nil {

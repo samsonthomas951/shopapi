@@ -48,6 +48,17 @@ func main() {
 		defer cancel()
 		_ = otelShutdown(shutdownCtx)
 	}()
+	metricsShutdown, err := telemetry.SetupMetrics(ctx, serviceName)
+	if err != nil {
+		slog.Error("metrics setup", "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = metricsShutdown(shutdownCtx)
+	}()
+	gateway.InitMetrics()
 	slog.Info("telemetry ready")
 
 	creds, err := tlsutil.ClientCreds(tlsCert, tlsKey, tlsCA, ordersServerName)
@@ -69,6 +80,7 @@ func main() {
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(30 * time.Second))
+	r.Use(gateway.MetricsMiddleware())
 
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

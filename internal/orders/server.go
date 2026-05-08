@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -39,10 +41,12 @@ func (s *Server) CreateOrder(ctx context.Context, req *pb.CreateOrderRequest) (*
 
 	priceCents, err := s.inventory.GetPrice(ctx, req.GetProductId())
 	if err != nil {
+		recordCreateOrder(ctx, "inventory_lookup_failed")
 		return nil, mapInventoryErr(err)
 	}
 
 	if _, err := s.inventory.Reserve(ctx, req.GetProductId(), req.GetQuantity()); err != nil {
+		recordCreateOrder(ctx, "reserve_failed")
 		return nil, mapInventoryErr(err)
 	}
 
@@ -61,11 +65,20 @@ func (s *Server) CreateOrder(ctx context.Context, req *pb.CreateOrderRequest) (*
 			slog.ErrorContext(ctx, "failed to compensate stock after order tx failure",
 				"err", relErr, "product_id", req.GetProductId(), "qty", req.GetQuantity())
 		}
+		recordCreateOrder(ctx, "tx_failed")
 		return nil, status.Errorf(codes.Internal, "create order: %v", err)
 	}
 	slog.InfoContext(ctx, "order created and outbox written", "order_id", o.ID)
+	recordCreateOrder(ctx, "ok")
 
 	return toPB(o), nil
+}
+
+func recordCreateOrder(ctx context.Context, result string) {
+	if ordersCreated == nil {
+		return
+	}
+	ordersCreated.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
 }
 
 // createOrderWithOutbox inserts the order row and the order.created outbox

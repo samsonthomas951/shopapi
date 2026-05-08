@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/samsonthomas951/shopapi/internal/events"
@@ -127,6 +128,10 @@ func (p *Processor) HandleOrderCreated(ctx context.Context, evt events.OrderCrea
 	if err := tx.Commit(ctx); err != nil {
 		span.RecordError(err)
 		return fmt.Errorf("commit: %w", err)
+	}
+
+	if paymentsTotal != nil {
+		paymentsTotal.Add(ctx, 1, metric.WithAttributes(attribute.String("result", statusStr)))
 	}
 
 	slog.InfoContext(ctx, "payment processed",

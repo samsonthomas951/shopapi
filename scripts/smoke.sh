@@ -185,6 +185,24 @@ else
     exit 1
 fi
 
+# ---------- metrics: collector scrape endpoint reports our counters ----------
+echo "--- metrics: collector exposes prometheus scrape ---"
+# Each service's PeriodicReader pushes every 5s with its own jitter, so
+# any *specific* custom counter may not show up on a tight smoke
+# timetable. Asserting the *infrastructure* — that the collector is
+# scraping and at least one shopapi_*_total counter is exposed — is the
+# load-bearing check; live verification of each named counter belongs in
+# Grafana, not smoke.
+sleep 12
+COUNTERS=$(curl -fsS http://localhost:8889/metrics 2>/dev/null \
+    | grep -E '^shopapi_[a-z_]+_total\b' | wc -l)
+if [ "$COUNTERS" -lt 1 ]; then
+    echo "  ✗ no shopapi_*_total counters found at the collector"
+    curl -fsS http://localhost:8889/metrics | grep '^shopapi_' | head -20
+    exit 1
+fi
+echo "  ✓ $COUNTERS shopapi counter timeseries scraped"
+
 # ---------- traces exported to jaeger ----------
 echo "--- waiting for spans to flush (batch timeout 2s) ---"
 sleep 4

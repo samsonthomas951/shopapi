@@ -4,10 +4,21 @@ services:
     image: jaegertracing/jaeger:2.1.0
     ports:
       - "16686:16686"
-      - "4317:4317"
-      - "4318:4318"
     environment:
       LOG_LEVEL: warn
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.116.1
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes:
+      - ./deploy/otel-collector-config.yaml:/etc/otel/config.yaml:ro
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+      - "8889:8889"   # Prometheus scrape
+    depends_on:
+      jaeger:
+        condition: service_started
 
   nats:
     image: nats:2.10-alpine
@@ -132,7 +143,7 @@ services:
       TLS_CERT: "/certs/tls.crt"
       TLS_KEY:  "/certs/tls.key"
       TLS_CA:   "/certs/ca.crt"
-      OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
       OTEL_SERVICE_NAME: "inventory"
       OTEL_RESOURCE_ATTRIBUTES: "service.version=0.3.0,deployment.environment=dev"
     volumes:
@@ -163,7 +174,7 @@ services:
       TLS_CERT: "/certs/tls.crt"
       TLS_KEY:  "/certs/tls.key"
       TLS_CA:   "/certs/ca.crt"
-      OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
       OTEL_SERVICE_NAME: "orders"
       OTEL_RESOURCE_ATTRIBUTES: "service.version=0.3.0,deployment.environment=dev"
     volumes:
@@ -193,7 +204,7 @@ services:
       NATS_URL: "nats://nats:4222"
       JWT_SECRET: "dev-secret-do-not-use-in-prod"
       SERVICE_NAME: "payments"
-      OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
       OTEL_SERVICE_NAME: "payments"
       OTEL_RESOURCE_ATTRIBUTES: "service.version=0.3.0,deployment.environment=dev"
     depends_on:
@@ -221,7 +232,7 @@ services:
       TLS_CERT: "/certs/tls.crt"
       TLS_KEY:  "/certs/tls.key"
       TLS_CA:   "/certs/ca.crt"
-      OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
       OTEL_SERVICE_NAME: "gateway"
       OTEL_RESOURCE_ATTRIBUTES: "service.version=0.3.0,deployment.environment=dev"
     volumes:

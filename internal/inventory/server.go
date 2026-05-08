@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -49,12 +51,16 @@ func (s *Server) Reserve(ctx context.Context, req *pb.ReserveRequest) (*pb.Reser
 	remaining, err := s.store.Reserve(ctx, req.GetProductId(), req.GetQuantity())
 	switch {
 	case errors.Is(err, ErrNotFound):
+		recordReserve(ctx, "not_found")
 		return nil, status.Error(codes.NotFound, "product not found")
 	case errors.Is(err, ErrInsufficientStock):
+		recordReserve(ctx, "insufficient_stock")
 		return nil, status.Error(codes.FailedPrecondition, "insufficient stock")
 	case err != nil:
+		recordReserve(ctx, "error")
 		return nil, status.Errorf(codes.Internal, "reserve: %v", err)
 	}
+	recordReserve(ctx, "ok")
 	return &pb.ReserveResponse{RemainingStock: remaining}, nil
 }
 
@@ -71,9 +77,26 @@ func (s *Server) Release(ctx context.Context, req *pb.ReleaseRequest) (*pb.Relea
 	remaining, err := s.store.Release(ctx, req.GetReleaseId(), req.GetProductId(), req.GetQuantity())
 	switch {
 	case errors.Is(err, ErrNotFound):
+		recordRelease(ctx, "not_found")
 		return nil, status.Error(codes.NotFound, "product not found")
 	case err != nil:
+		recordRelease(ctx, "error")
 		return nil, status.Errorf(codes.Internal, "release: %v", err)
 	}
+	recordRelease(ctx, "ok")
 	return &pb.ReleaseResponse{RemainingStock: remaining}, nil
+}
+
+func recordReserve(ctx context.Context, result string) {
+	if reserveTotal == nil {
+		return
+	}
+	reserveTotal.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+}
+
+func recordRelease(ctx context.Context, result string) {
+	if releaseTotal == nil {
+		return
+	}
+	releaseTotal.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
 }

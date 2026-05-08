@@ -1,0 +1,63 @@
+# OpenTelemetry Collector config.
+#
+# Receives OTLP from every service, fans out:
+#   - traces  → Jaeger over OTLP/HTTP
+#   - metrics → Prometheus pull endpoint on :8889/metrics
+#
+# Why a Collector at all? Jaeger doesn't ingest metrics; without this,
+# every service would need both an OTLP-trace exporter and a separate
+# Prometheus pull endpoint. Centralising fan-out keeps each service's
+# wiring simple (one OTLP target).
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+  batch:
+    timeout: 1s
+    send_batch_size: 256
+
+  # Production tail-sampling: keep all error traces, sample 1% of OK traces.
+  # Wired in §3.2 once the head sampler is configurable. Left commented so
+  # this config stays loadable without the contrib distro's full ruleset.
+  #
+  # tail_sampling:
+  #   decision_wait: 10s
+  #   policies:
+  #     - name: errors
+  #       type: status_code
+  #       status_code: { status_codes: [ERROR] }
+  #     - name: ok-1pct
+  #       type: probabilistic
+  #       probabilistic: { sampling_percentage: 1 }
+
+exporters:
+  otlphttp/jaeger:
+    endpoint: http://jaeger:4318
+    tls:
+      insecure: true
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    namespace: shopapi
+
+service:
+  telemetry:
+    logs:
+      level: info
+  pipelines:
+    traces:
+      receivers:  [otlp]
+      processors: [memory_limiter, batch]
+      exporters:  [otlphttp/jaeger]
+    metrics:
+      receivers:  [otlp]
+      processors: [memory_limiter, batch]
+      exporters:  [prometheus]
