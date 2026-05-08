@@ -1,0 +1,89 @@
+# Default values for the shopapi chart.
+# Tweak per environment via `--values prod.yaml` or `--set foo.bar=baz`.
+
+# -------- global --------
+namespace: shopapi
+imagePullPolicy: IfNotPresent
+
+# Pinned image tags. CI/CD substitutes the real tag at deploy time.
+images:
+  gateway:   shopapi-gateway:latest
+  orders:    shopapi-orders:latest
+  inventory: shopapi-inventory:latest
+  payments:  shopapi-payments:latest
+
+# -------- secrets --------
+# Demo defaults. Production overlays MUST replace these (ExternalSecrets,
+# SOPS, Vault, etc.) — leaving them in version control is unsafe.
+secrets:
+  jwtSecret:        "dev-secret-do-not-use-in-prod"
+  userJwtSecret:    "dev-user-secret-do-not-use-in-prod"
+  ordersDbPassword: "orders"
+  inventoryDbPassword: "inventory"
+  paymentsDbPassword: "payments"
+
+# -------- TLS (mTLS between services) --------
+# Two strategies for cluster certs:
+#   certManager.enabled=true  → chart issues Certificate resources, cert-manager
+#                               + a self-signed Issuer create the Secrets.
+#   certManager.enabled=false → operator pre-creates kubernetes.io/tls Secrets
+#                               named "<svc>-tls" with ca.crt embedded (the
+#                               openssl flow in scripts/gen-certs.sh feeds this).
+certManager:
+  enabled: true
+  issuerName: shopapi-ca
+
+# -------- per-service --------
+gateway:
+  replicas: 2
+  port: 8080
+  service:
+    type: ClusterIP   # set LoadBalancer or wire an Ingress for external access
+  resources:
+    requests: { cpu: "50m",  memory: "128Mi" }
+    limits:   { cpu: "500m", memory: "256Mi" }
+
+orders:
+  replicas: 2
+  port: 9001
+  resources:
+    requests: { cpu: "50m",  memory: "128Mi" }
+    limits:   { cpu: "500m", memory: "256Mi" }
+
+inventory:
+  replicas: 2
+  port: 9002
+  resources:
+    requests: { cpu: "50m",  memory: "128Mi" }
+    limits:   { cpu: "500m", memory: "256Mi" }
+
+payments:
+  replicas: 1   # NATS durable consumer; single replica avoids redelivery races for the demo
+  resources:
+    requests: { cpu: "50m",  memory: "128Mi" }
+    limits:   { cpu: "500m", memory: "256Mi" }
+
+# -------- observability --------
+otel:
+  # Default keep-everything for staging-grade visibility. Prod overlays:
+  #   otel.tracesSamplerArg: "0.05"   # head-sample 5%
+  # then turn on the collector's tail_sampling processor for richer policy.
+  tracesSamplerArg: "1.0"
+
+collector:
+  image: otel/opentelemetry-collector-contrib:0.116.1
+  replicas: 1
+
+jaeger:
+  image: jaegertracing/jaeger:2.1.0
+
+# -------- infra --------
+postgres:
+  image: postgres:16-alpine
+  storage: 1Gi
+  storageClassName: ""   # "" → cluster default
+
+nats:
+  image: nats:2.10-alpine
+  storage: 1Gi
+  storageClassName: ""

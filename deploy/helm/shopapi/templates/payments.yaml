@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shopapi-payments
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  # Single replica — payments is a NATS durable consumer for the demo
+  # (not horizontally scaled). To run multiple replicas safely, the
+  # consumer config in events.Bus.Subscribe needs a queue group / dispatch
+  # policy review.
+  replicas: {{ .Values.payments.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shopapi-payments
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: shopapi-payments
+    spec:
+      containers:
+        - name: payments
+          image: {{ .Values.images.payments | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          env:
+            - { name: SERVICE_NAME, value: "payments" }
+            - { name: NATS_URL,     value: "nats://shopapi-nats:4222" }
+            - name: DATABASE_URL
+              value: "postgres://payments:$(POSTGRES_PASSWORD)@shopapi-db-payments:5432/paymentsdb?sslmode=disable"
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: shopapi-payments-db, key: POSTGRES_PASSWORD } }
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: shopapi-jwt, key: JWT_SECRET } }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://shopapi-otel-collector:4318" }
+            - { name: OTEL_SERVICE_NAME,           value: "payments" }
+            - { name: OTEL_TRACES_SAMPLER_ARG,     value: {{ .Values.otel.tracesSamplerArg | quote }} }
+          resources: {{- toYaml .Values.payments.resources | nindent 12 }}

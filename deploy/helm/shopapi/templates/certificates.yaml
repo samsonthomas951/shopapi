@@ -1,0 +1,62 @@
+{{- if .Values.certManager.enabled }}
+# A self-signed root + a per-service leaf, all managed by cert-manager.
+# Each Certificate's `secretName` becomes a kubernetes.io/tls Secret that
+# the corresponding service Deployment mounts at /certs.
+#
+# Production: replace the self-signed Issuer with a Vault PKI / SPIRE / a
+# real internal CA. The leaf shape stays identical, so only the issuerRef
+# changes.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: shopapi-selfsigned-root
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.certManager.issuerName }}
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  isCA: true
+  commonName: shopapi-ca
+  secretName: shopapi-ca
+  issuerRef:
+    name: shopapi-selfsigned-root
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ .Values.certManager.issuerName }}
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  ca:
+    secretName: shopapi-ca
+{{- range $svc := list "gateway" "orders" "inventory" }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: shopapi-{{ $svc }}-tls
+  labels: {{- include "shopapi.labels" $ | nindent 4 }}
+spec:
+  secretName: shopapi-{{ $svc }}-tls
+  duration: 2160h     # 90d
+  renewBefore: 360h   # 15d
+  commonName: {{ $svc }}
+  dnsNames:
+    - {{ $svc }}
+    - shopapi-{{ $svc }}
+    - shopapi-{{ $svc }}.{{ $.Release.Namespace }}.svc
+    - shopapi-{{ $svc }}.{{ $.Release.Namespace }}.svc.cluster.local
+  usages:
+    - server auth
+    - client auth
+  issuerRef:
+    name: {{ $.Values.certManager.issuerName }}
+    kind: Issuer
+{{- end }}
+{{- end }}

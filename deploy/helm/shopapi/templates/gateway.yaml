@@ -1,0 +1,58 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: shopapi-gateway
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.gateway.service.type }}
+  selector:
+    app.kubernetes.io/name: shopapi-gateway
+  ports:
+    - { name: http, port: 8080, targetPort: 8080 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shopapi-gateway
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.gateway.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shopapi-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: shopapi-gateway
+    spec:
+      containers:
+        - name: gateway
+          image: {{ .Values.images.gateway | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            - { name: PORT,             value: "8080" }
+            - { name: SERVICE_NAME,     value: "gateway" }
+            - { name: ORDERS_GRPC,      value: "shopapi-orders:9001" }
+            - { name: ORDERS_SERVER_NAME, value: "shopapi-orders" }
+            - { name: TLS_CERT,         value: "/certs/tls.crt" }
+            - { name: TLS_KEY,          value: "/certs/tls.key" }
+            - { name: TLS_CA,           value: "/certs/ca.crt" }
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: shopapi-jwt, key: JWT_SECRET } }
+            - name: USER_JWT_SECRET
+              valueFrom: { secretKeyRef: { name: shopapi-jwt, key: USER_JWT_SECRET } }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://shopapi-otel-collector:4318" }
+            - { name: OTEL_SERVICE_NAME,           value: "gateway" }
+            - { name: OTEL_TRACES_SAMPLER_ARG,     value: {{ .Values.otel.tracesSamplerArg | quote }} }
+          readinessProbe:
+            httpGet: { path: /health, port: 8080 }
+            periodSeconds: 5
+          resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
+          volumeMounts:
+            - { name: certs, mountPath: /certs, readOnly: true }
+      volumes:
+        - name: certs
+          secret:
+            secretName: shopapi-gateway-tls

@@ -1,0 +1,71 @@
+{{- /*
+  Three migration Jobs, fired as Helm pre-install/pre-upgrade hooks. Each
+  waits for its own DB to be reachable, runs golang-migrate, then exits.
+  The chart's Deployments don't start until the hooks succeed.
+
+  Migrations are baked into the chart via Helm's .Files.Glob — works
+  because the migrations live in-tree at migrations/{svc}/. If you split
+  the chart into its own repo, switch to a sidecar that pulls migrations
+  from a versioned image.
+*/ -}}
+
+{{- $svcs := list (dict "name" "orders"    "user" "orders"    "db" "ordersdb")
+                 (dict "name" "inventory" "user" "inventory" "db" "inventorydb")
+                 (dict "name" "payments"  "user" "payments"  "db" "paymentsdb") }}
+
+{{- range $svc := $svcs }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shopapi-migrations-{{ $svc.name }}
+  labels: {{- include "shopapi.labels" $ | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-5"
+data:
+  {{- range $path, $_ := $.Files.Glob (printf "migrations/%s/*.sql" $svc.name) }}
+  {{ base $path }}: |
+{{ $.Files.Get $path | indent 4 }}
+  {{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: shopapi-migrate-{{ $svc.name }}
+  labels: {{- include "shopapi.labels" $ | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 4
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: migrate/migrate:v4.17.0
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: shopapi-{{ $svc.name }}-db, key: POSTGRES_PASSWORD } }
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              # Hooks fire ahead of the StatefulSet's readiness, so wait for
+              # the DB to actually accept connections before running migrate.
+              for i in $(seq 1 60); do
+                if nc -z shopapi-db-{{ $svc.name }} 5432; then break; fi
+                sleep 2
+              done
+              exec migrate -path /migrations \
+                -database "postgres://{{ $svc.user }}:${POSTGRES_PASSWORD}@shopapi-db-{{ $svc.name }}:5432/{{ $svc.db }}?sslmode=disable" \
+                up
+          volumeMounts:
+            - { name: migrations, mountPath: /migrations }
+      volumes:
+        - name: migrations
+          configMap:
+            name: shopapi-migrations-{{ $svc.name }}
+{{- end }}

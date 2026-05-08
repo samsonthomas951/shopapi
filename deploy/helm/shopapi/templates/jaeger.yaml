@@ -1,0 +1,44 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: shopapi-jaeger
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: shopapi-jaeger
+  ports:
+    - { name: ui,        port: 16686, targetPort: 16686 }
+    - { name: otlp-grpc, port: 4317,  targetPort: 4317 }
+    - { name: otlp-http, port: 4318,  targetPort: 4318 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shopapi-jaeger
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shopapi-jaeger
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: shopapi-jaeger
+    spec:
+      containers:
+        - name: jaeger
+          image: {{ .Values.jaeger.image | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          env:
+            - { name: LOG_LEVEL, value: warn }
+          ports:
+            - { containerPort: 16686 }
+            - { containerPort: 4317 }
+            - { containerPort: 4318 }
+          # Jaeger 2.x has no built-in /healthz on the UI port; UI returns
+          # 200 once the all-in-one binary finishes booting, so a TCP probe
+          # on the OTLP HTTP port is the simplest readiness signal.
+          readinessProbe:
+            tcpSocket: { port: 4318 }
+            periodSeconds: 5

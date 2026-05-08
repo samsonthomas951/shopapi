@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: shopapi-inventory
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: shopapi-inventory
+  ports:
+    - { name: grpc, port: 9002, targetPort: 9002 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shopapi-inventory
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.inventory.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shopapi-inventory
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: shopapi-inventory
+    spec:
+      containers:
+        - name: inventory
+          image: {{ .Values.images.inventory | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          ports:
+            - { name: grpc, containerPort: 9002 }
+          env:
+            - { name: PORT,         value: "9002" }
+            - { name: SERVICE_NAME, value: "inventory" }
+            - { name: TLS_CERT,     value: "/certs/tls.crt" }
+            - { name: TLS_KEY,      value: "/certs/tls.key" }
+            - { name: TLS_CA,       value: "/certs/ca.crt" }
+            - name: DATABASE_URL
+              value: "postgres://inventory:$(POSTGRES_PASSWORD)@shopapi-db-inventory:5432/inventorydb?sslmode=disable"
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: shopapi-inventory-db, key: POSTGRES_PASSWORD } }
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: shopapi-jwt, key: JWT_SECRET } }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://shopapi-otel-collector:4318" }
+            - { name: OTEL_SERVICE_NAME,           value: "inventory" }
+            - { name: OTEL_TRACES_SAMPLER_ARG,     value: {{ .Values.otel.tracesSamplerArg | quote }} }
+          readinessProbe:
+            tcpSocket: { port: 9002 }
+            periodSeconds: 5
+          resources: {{- toYaml .Values.inventory.resources | nindent 12 }}
+          volumeMounts:
+            - { name: certs, mountPath: /certs, readOnly: true }
+      volumes:
+        - name: certs
+          secret:
+            secretName: shopapi-inventory-tls

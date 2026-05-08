@@ -1,0 +1,62 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: shopapi-orders
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: shopapi-orders
+  ports:
+    - { name: grpc, port: 9001, targetPort: 9001 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shopapi-orders
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.orders.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shopapi-orders
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: shopapi-orders
+    spec:
+      containers:
+        - name: orders
+          image: {{ .Values.images.orders | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          ports:
+            - { name: grpc, containerPort: 9001 }
+          env:
+            - { name: PORT,            value: "9001" }
+            - { name: SERVICE_NAME,    value: "orders" }
+            - { name: INVENTORY_GRPC,  value: "shopapi-inventory:9002" }
+            # Cert SAN for the inventory service must match this name —
+            # see templates/certificates.yaml dnsNames.
+            - { name: INVENTORY_SERVER_NAME, value: "shopapi-inventory" }
+            - { name: NATS_URL,        value: "nats://shopapi-nats:4222" }
+            - { name: TLS_CERT,        value: "/certs/tls.crt" }
+            - { name: TLS_KEY,         value: "/certs/tls.key" }
+            - { name: TLS_CA,          value: "/certs/ca.crt" }
+            - name: DATABASE_URL
+              value: "postgres://orders:$(POSTGRES_PASSWORD)@shopapi-db-orders:5432/ordersdb?sslmode=disable"
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: shopapi-orders-db, key: POSTGRES_PASSWORD } }
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: shopapi-jwt, key: JWT_SECRET } }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://shopapi-otel-collector:4318" }
+            - { name: OTEL_SERVICE_NAME,           value: "orders" }
+            - { name: OTEL_TRACES_SAMPLER_ARG,     value: {{ .Values.otel.tracesSamplerArg | quote }} }
+          readinessProbe:
+            tcpSocket: { port: 9001 }
+            periodSeconds: 5
+          resources: {{- toYaml .Values.orders.resources | nindent 12 }}
+          volumeMounts:
+            - { name: certs, mountPath: /certs, readOnly: true }
+      volumes:
+        - name: certs
+          secret:
+            secretName: shopapi-orders-tls

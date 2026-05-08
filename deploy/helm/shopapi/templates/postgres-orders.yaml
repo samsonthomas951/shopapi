@@ -1,0 +1,59 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: shopapi-db-orders
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  clusterIP: None   # headless — pods addressable as <pod>.shopapi-db-orders
+  selector:
+    app.kubernetes.io/name: shopapi-db-orders
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: shopapi-db-orders
+  labels: {{- include "shopapi.labels" . | nindent 4 }}
+spec:
+  serviceName: shopapi-db-orders
+  replicas: 1   # demo. Production: cloudnative-pg / Zalando operator for HA.
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shopapi-db-orders
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: shopapi-db-orders
+    spec:
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          env:
+            - { name: POSTGRES_DB,   value: ordersdb }
+            - { name: POSTGRES_USER, value: orders }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: shopapi-orders-db, key: POSTGRES_PASSWORD } }
+            # PGDATA must be a *subdir* of the mount, not the mount root —
+            # otherwise initdb refuses because the dir contains lost+found.
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "orders", "-d", "ordersdb"] }
+            periodSeconds: 5
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ ReadWriteOnce ]
+        {{- with .Values.postgres.storageClassName }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgres.storage | quote }}
