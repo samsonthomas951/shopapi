@@ -32,6 +32,9 @@ func RequireUser(secret []byte) func(http.Handler) http.Handler {
 				return
 			}
 			ctx := context.WithValue(r.Context(), userCtxKey{}, userInfo{Subject: subject, Roles: roles})
+			// Make the subject visible to the gRPC client interceptor so
+			// it can forward it as x-user-subject metadata to backends.
+			ctx = auth.WithUserSubject(ctx, subject)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

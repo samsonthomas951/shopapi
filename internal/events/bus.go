@@ -101,6 +101,13 @@ func (b *Bus) Subscribe(
 	var err error
 
 	deadline := time.Now().Add(30 * time.Second)
+	// Reuse one timer across iterations so we don't strand a fresh
+	// timer per loop turn (each one stays live until it fires).
+	retry := time.NewTimer(0)
+	if !retry.Stop() {
+		<-retry.C
+	}
+	defer retry.Stop()
 	for {
 		stream, err = b.js.Stream(ctx, streamName)
 		if err == nil {
@@ -112,10 +119,14 @@ func (b *Bus) Subscribe(
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("stream %s did not appear within 30s", streamName)
 		}
+		retry.Reset(1 * time.Second)
 		select {
 		case <-ctx.Done():
+			if !retry.Stop() {
+				<-retry.C
+			}
 			return nil, ctx.Err()
-		case <-time.After(1 * time.Second):
+		case <-retry.C:
 		}
 	}
 
@@ -149,6 +160,18 @@ func (b *Bus) Subscribe(
 		// Step 3: per-message timeout.
 		msgCtx, cancel := context.WithTimeout(msgCtx, 25*time.Second)
 		defer cancel()
+
+		// Recover from a panicking handler so a single bad message
+		// can't take down the consumer goroutine (silent death) — Nak
+		// with backoff and let JetStream redeliver.
+		defer func() {
+			if r := recover(); r != nil {
+				err := fmt.Errorf("handler panic: %v", r)
+				span.RecordError(err)
+				span.SetStatus(codes.Error, err.Error())
+				_ = msg.NakWithDelay(5 * time.Second)
+			}
+		}()
 
 		if err := handler(msgCtx, msg.Data()); err != nil {
 			span.RecordError(err)
