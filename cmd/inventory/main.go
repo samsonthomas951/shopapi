@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -94,8 +95,11 @@ func main() {
 	pb.RegisterInventoryServer(grpcSrv, inventory.NewServer(inventory.NewStore(pool)))
 	reflection.Register(grpcSrv)
 
+	var wg sync.WaitGroup
 	serverErr := make(chan error, 1)
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		slog.Info("inventory grpc serving", "addr", addr)
 		if err := grpcSrv.Serve(lis); err != nil &&
 			!errors.Is(err, grpc.ErrServerStopped) {
@@ -112,6 +116,7 @@ func main() {
 
 	slog.Info("graceful stop...")
 	grpcSrv.GracefulStop()
+	wg.Wait()
 	slog.Info("shutdown complete")
 }
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -112,8 +113,11 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	var wg sync.WaitGroup
 	serverErr := make(chan error, 1)
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		slog.Info("gateway listening", "addr", addr)
 		if err := srv.ListenAndServe(); err != nil &&
 			!errors.Is(err, http.ErrServerClosed) {
@@ -130,6 +134,7 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	srv.Shutdown(shutdownCtx)
+	wg.Wait()
 	slog.Info("shutdown complete")
 }
 

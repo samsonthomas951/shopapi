@@ -13,19 +13,26 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/samsonthomas951/shopapi/internal/auth"
 	"github.com/samsonthomas951/shopapi/internal/events"
 	"github.com/samsonthomas951/shopapi/internal/outbox"
 	pb "github.com/samsonthomas951/shopapi/internal/pb/ordersv1"
 )
 
+// defaultInventoryTimeout caps a single inventory RPC. Without this an
+// inventory hang would stall an order request forever (and hold the
+// stock reservation open).
+const defaultInventoryTimeout = 2 * time.Second
+
 type Server struct {
 	pb.UnimplementedOrdersServer
-	store     *Store
-	inventory InventoryClient
+	store            *Store
+	inventory        InventoryClient
+	inventoryTimeout time.Duration
 }
 
 func NewServer(store *Store, inv InventoryClient) *Server {
-	return &Server{store: store, inventory: inv}
+	return &Server{store: store, inventory: inv, inventoryTimeout: defaultInventoryTimeout}
 }
 
 func (s *Server) CreateOrder(ctx context.Context, req *pb.CreateOrderRequest) (*pb.Order, error) {
@@ -39,13 +46,13 @@ func (s *Server) CreateOrder(ctx context.Context, req *pb.CreateOrderRequest) (*
 		return nil, status.Error(codes.InvalidArgument, "quantity must be positive")
 	}
 
-	priceCents, err := s.inventory.GetPrice(ctx, req.GetProductId())
+	priceCents, err := s.invGetPrice(ctx, req.GetProductId())
 	if err != nil {
 		recordCreateOrder(ctx, "inventory_lookup_failed")
 		return nil, mapInventoryErr(err)
 	}
 
-	if _, err := s.inventory.Reserve(ctx, req.GetProductId(), req.GetQuantity()); err != nil {
+	if _, err := s.invReserve(ctx, req.GetProductId(), req.GetQuantity()); err != nil {
 		recordCreateOrder(ctx, "reserve_failed")
 		return nil, mapInventoryErr(err)
 	}
@@ -61,7 +68,7 @@ func (s *Server) CreateOrder(ctx context.Context, req *pb.CreateOrderRequest) (*
 		// The DB tx rolled back, so the order does not exist. Release the
 		// stock we reserved before opening the tx. Best effort — a periodic
 		// reconciler (out of scope) would catch any leak.
-		if _, relErr := s.inventory.Release(ctx, rollbackReleaseID, req.GetProductId(), req.GetQuantity()); relErr != nil {
+		if _, relErr := s.invRelease(ctx, rollbackReleaseID, req.GetProductId(), req.GetQuantity()); relErr != nil {
 			slog.ErrorContext(ctx, "failed to compensate stock after order tx failure",
 				"err", relErr, "product_id", req.GetProductId(), "qty", req.GetQuantity())
 		}
@@ -130,11 +137,24 @@ func (s *Server) GetOrder(ctx context.Context, req *pb.GetOrderRequest) (*pb.Ord
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "get order: %v", err)
 	}
+	// Defense in depth: even if a future gateway forgets to enforce
+	// ownership, the order service refuses to surface another tenant's
+	// row. NotFound (not PermissionDenied) avoids an existence oracle.
+	if sub, ok := auth.UserSubjectFromIncoming(ctx); ok && sub != o.CustomerID {
+		return nil, status.Error(codes.NotFound, "order not found")
+	}
 	return toPB(o), nil
 }
 
 func (s *Server) ListOrders(ctx context.Context, req *pb.ListOrdersRequest) (*pb.ListOrdersResponse, error) {
-	rows, next, err := s.store.ListOrders(ctx, req.GetCustomerId(), req.GetLimit(), req.GetCursor())
+	customer := req.GetCustomerId()
+	// If the caller forwarded an authenticated user subject, force the
+	// filter to that subject — never let one tenant list another's
+	// orders, regardless of what the request says.
+	if sub, ok := auth.UserSubjectFromIncoming(ctx); ok {
+		customer = sub
+	}
+	rows, next, err := s.store.ListOrders(ctx, customer, req.GetLimit(), req.GetCursor())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list orders: %v", err)
 	}
@@ -143,6 +163,27 @@ func (s *Server) ListOrders(ctx context.Context, req *pb.ListOrdersRequest) (*pb
 		out[i] = toPB(o)
 	}
 	return &pb.ListOrdersResponse{Orders: out, NextCursor: next}, nil
+}
+
+// invGetPrice / invReserve / invRelease wrap inventory calls with a
+// per-RPC deadline so an upstream hang can't stall the order request
+// (and hold the stock reservation) indefinitely.
+func (s *Server) invGetPrice(ctx context.Context, productID int64) (int64, error) {
+	cctx, cancel := context.WithTimeout(ctx, s.inventoryTimeout)
+	defer cancel()
+	return s.inventory.GetPrice(cctx, productID)
+}
+
+func (s *Server) invReserve(ctx context.Context, productID int64, qty int32) (int32, error) {
+	cctx, cancel := context.WithTimeout(ctx, s.inventoryTimeout)
+	defer cancel()
+	return s.inventory.Reserve(cctx, productID, qty)
+}
+
+func (s *Server) invRelease(ctx context.Context, releaseID string, productID int64, qty int32) (int32, error) {
+	cctx, cancel := context.WithTimeout(ctx, s.inventoryTimeout)
+	defer cancel()
+	return s.inventory.Release(cctx, releaseID, productID, qty)
 }
 
 func mapInventoryErr(err error) error {

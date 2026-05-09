@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -115,7 +116,15 @@ func main() {
 		os.Exit(1)
 	}
 
-	go outbox.Run(ctx, pool, bus, outbox.Defaults())
+	// Track every long-lived goroutine so shutdown waits for them to
+	// drain before deferred Close()s on pool/bus run. Otherwise the
+	// drainer can be holding a pool conn the moment we tear it down.
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		outbox.Run(ctx, pool, bus, outbox.Defaults())
+	}()
 
 	srv := orders.NewServer(store, invClient)
 	acl := auth.ACL{
@@ -137,7 +146,9 @@ func main() {
 	reflection.Register(grpcSrv)
 
 	serverErr := make(chan error, 1)
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		slog.Info("orders grpc serving", "addr", addr)
 		if err := grpcSrv.Serve(lis); err != nil &&
 			!errors.Is(err, grpc.ErrServerStopped) {
@@ -152,6 +163,7 @@ func main() {
 		slog.Info("shutdown signal received")
 	}
 	grpcSrv.GracefulStop()
+	wg.Wait()
 	slog.Info("shutdown complete")
 }
 

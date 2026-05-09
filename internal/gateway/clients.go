@@ -25,7 +25,10 @@ func NewClients(ordersTarget string, creds credentials.TransportCredentials, jwt
 		// the whole call), and we want auth to put the token in metadata
 		// after OTel has already injected its trace headers.
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
-		grpc.WithUnaryInterceptor(auth.UnaryClientInterceptor([]byte(jwtSecret), serviceName)),
+		grpc.WithChainUnaryInterceptor(
+			auth.UnaryClientInterceptor([]byte(jwtSecret), serviceName),
+			auth.UserSubjectClientInterceptor(),
+		),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("dial orders: %w", err)

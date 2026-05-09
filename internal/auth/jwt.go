@@ -58,6 +58,15 @@ func Verify(secret []byte, raw string) (string, error) {
 	if !ok || !parsed.Valid {
 		return "", errors.New("invalid token")
 	}
+	// Service tokens must NOT carry the user audience. Check this first
+	// so the diagnostic doesn't get masked by the missing-svc check
+	// below — a leaked user token would otherwise look like a malformed
+	// service token. Blocks the confused-deputy case where a future
+	// endpoint accidentally wires the service interceptor onto a path
+	// reachable by a user token (shared JWT secret across surfaces).
+	if hasAudience(claims.Audience, UserTokenAudience) {
+		return "", errors.New("user-audience token rejected on service path")
+	}
 	if claims.Service == "" {
 		return "", errors.New("missing svc claim")
 	}

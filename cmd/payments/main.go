@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -68,7 +69,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	go outbox.Run(ctx, pool, bus, outbox.Defaults())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		outbox.Run(ctx, pool, bus, outbox.Defaults())
+	}()
 
 	proc := payments.NewProcessor(pool)
 
@@ -93,6 +99,7 @@ func main() {
 	slog.Info("subscribed to order.created")
 
 	<-ctx.Done()
+	wg.Wait()
 	slog.Info("shutdown")
 }
 

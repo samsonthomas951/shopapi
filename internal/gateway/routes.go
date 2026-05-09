@@ -95,6 +95,11 @@ func createOrder(c *Clients) http.HandlerFunc {
 
 func getOrder(c *Clients) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		user, ok := userFromContext(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "missing user context")
+			return
+		}
 		id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 		if err != nil || id <= 0 {
 			writeError(w, http.StatusBadRequest, "id must be a positive integer")
@@ -105,19 +110,32 @@ func getOrder(c *Clients) http.HandlerFunc {
 			writeGRPCError(w, err)
 			return
 		}
+		// Tenant isolation: never reveal another user's order. Return 404
+		// rather than 403 so the response is indistinguishable from a
+		// non-existent id (avoids an existence oracle).
+		if resp.GetCustomerId() != user.Subject {
+			writeError(w, http.StatusNotFound, "order not found")
+			return
+		}
 		writeJSON(w, http.StatusOK, toOrderResp(resp))
 	}
 }
 
 func listOrders(c *Clients) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		user, ok := userFromContext(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "missing user context")
+			return
+		}
 		q := r.URL.Query()
-		customer := q.Get("customer_id")
 		limit, _ := strconv.Atoi(q.Get("limit"))
 		cursor, _ := strconv.ParseInt(q.Get("cursor"), 10, 64)
 
 		resp, err := c.Orders.ListOrders(r.Context(), &ordersv1.ListOrdersRequest{
-			CustomerId: customer,
+			// Always derive the filter from the token — ignore any
+			// client-supplied customer_id query param.
+			CustomerId: user.Subject,
 			Limit:      int32(limit),
 			Cursor:     cursor,
 		})
